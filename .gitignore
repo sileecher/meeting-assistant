@@ -1,0 +1,13 @@
+bin/
+obj/
+.vs/
+.env
+*.user
+*.suo
+*.db
+*.db-wal
+*.db-shm
+*.pcm
+*.wav
+*.m4a
+.nuget/
