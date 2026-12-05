@@ -1,5 +1,12 @@
 # Requirements Traceability Matrix
 
+> Current verification (Sprint 3, 5 December 2026): Sprint 2 and Sprint 4A are
+> integrated on `speakers` at starting commit `8c2237d`. Release build/publish pass;
+> 187 Windows and 98 portable tests pass with zero failures/skips. Catalogs have
+> 373 matching keys. Hardware/live-provider acceptance and actual Docker execution
+> remain open. Earlier milestone counts are historical. See the
+> [Sprint 3 implementation report](SPRINT_3_IMPLEMENTATION_REPORT.md).
+
 Revision: 5 December 2026. Status definitions and acceptance criteria are in
 [requirements](../MEETING_ASSISTANT_REQUIREMENTS.md). S0-S6 refer to the
 [roadmap](../MEETING_ASSISTANT_ROADMAP.md). A target sprint means remaining work
@@ -116,16 +123,16 @@ in the current Release run; many use controlled providers or synthetic audio.
 | NFR-011 | Provide accessible keyboard and screen-reader operation. | Focusable WPF controls; automation labels | T19 binding checks only; M17 accessibility audit pending | PARTIAL | S1 |
 | NFR-012 | Keep verification reproducible without paid APIs. | MeetingAssistant.Tests; temporary SQLite; provider doubles | Current Release run: 19 passed | VERIFIED | S0 |
 | NFR-013 | Avoid LLM calls for ordinary desktop operations. | Local views/projections; explicit report queue | Call-path review and T19 projections; M12 boundary-spy coverage pending | PARTIAL | S4 |
-| NFR-014 | Enforce configurable input and output token budgets. | Planned AppSettings/OpenAI preflight extension | M19 counting/budget/request-body tests absent | NOT IMPLEMENTED | S4 |
+| NFR-014 | Enforce configurable input and output token budgets. | Integrated TokenBudget/AnalysisProviderOptions; deployment settings pending | AiOptimizationTests/AiProviderTests; integrated budget rejection test; settings/capacity pending | PARTIAL | S4 |
 | NFR-015 | Cache with complete input and policy identity. | Fingerprint; WriteReportAsync; meeting_reports | T05 input fingerprint; T11 reuse; M12 policy-version gaps | PARTIAL | S4 |
 | NFR-016 | Prevent duplicate concurrent analysis submissions. | JobOrchestrator._scheduled; async commands; pending guard | TenPendingAnalysisRequestsShareOneProviderCallAndReuseSavedReport; ConcurrentRequestsDoNotDuplicateTranscriptionAndCancellationReleasesGuard | VERIFIED | S4 |
-| NFR-017 | Measure actual token usage and separate provider costs. | Planned result/persistence/diagnostic usage metadata | M19 telemetry absent; B02 paid usage sample pending | NOT IMPLEMENTED | S4 |
+| NFR-017 | Measure actual token usage and separate provider costs. | ProviderUsage/GenerateAnalysisAsync; usage persistence pending | AiProviderTests usage extraction; persistent telemetry and B02 paid sample pending | PARTIAL | S4 |
 | NFR-018 | Bound Soniox dependency errors and retries. | Soniox adapters; JobOrchestrator | T01/T02/T12/T14 subsets; M06 live outage/replay pending | PARTIAL | S3 |
 | NFR-019 | Bound OpenAI failures while retaining transcripts. | OpenAiGpt54MiniProvider; report failure branch | T09 fake failure only; M20 real HTTP adapter contracts absent | PARTIAL | S4 |
 | NFR-020 | Provide diagnostics with sensitive-data controls. | DiagnosticsLog; ILogger; optional binding trace | T19 binding errors only; M15 redaction tests absent | PARTIAL | S5 |
 | NFR-021 | Deliver a repeatable Windows distribution. | Start-MeetingAssistant.cmd; planned publish checklist | M21 clean-machine publish verification absent | NOT IMPLEMENTED | S6 |
 | NFR-022 | Handle corrupt settings and write failures visibly. | AppSettings.LoadOrDefault/Save; SettingsWindow; secret store | M14/M15 corruption/write tests absent | PARTIAL | S5 |
-| NFR-023 | Control oversized transcript analysis. | Planned preflight and bounded chunk/aggregation policy | M19 long-input/chunk evidence tests absent | NOT IMPLEMENTED | S4 |
+| NFR-023 | Control oversized transcript analysis. | Integrated preflight rejection; chunking deferred | AiOptimizationTests oversize tests; integrated zero-HTTP rejection; live capacity pending | PARTIAL | S4 |
 | NFR-024 | Expose AI draft grounding limits. | ReportValidator; draft/unverified UI; evaluation corpus | T05 structural grounding only; B02 semantic review pending | PARTIAL | S4 |
 
 ## Missing acceptance scenarios and blockers
@@ -264,3 +271,32 @@ Final-review evidence: RecordingLifecycleTests.MicrophoneOnlyIgnoresAnUnavailabl
 covers FR-017/FR-018/FR-021 with the production monitor and injected capture.
 Native suite is now 58 cases; portable remains 20. This does not upgrade physical
 microphone/process-capture requirements or broaden FR-069/NFR-016 claims.
+
+## Sprint 3 verification overlay
+
+All requirement IDs are retained. Status changes are restricted to correcting
+NFR-014/017/023 from NOT IMPLEMENTED to PARTIAL for integrated Sprint 4A code;
+no live/hardware requirement is promoted using test doubles.
+
+| Requirement | Current evidence | Remaining gap / retained status |
+|---|---|---|
+| FR-013/026; NFR-006 | TranscriptReviewTests.SpeakerChangesPersistAndInvalidateReportsWhileEvidenceAndOriginalTextSurvive; existing legacy DB tests | VERIFIED within isolated SQLite scope; production DB untouched |
+| FR-023/024/035 | PlaybackTests (4): seek/state/bounded sample/init failure/disposal with synthetic WAV and fake output | IMPLEMENTED / UNVERIFIED audible device acceptance |
+| FR-025/032; NFR-009/018 | SonioxProviderTests (13), new MeetingPipelineTests checkpoint/ambiguity/rejection/cancellation cases | FR-025 BLOCKED live acceptance; dependency/recovery requirements remain PARTIAL |
+| FR-027/033/066/067 | Existing payload/diarization/glossary tests plus deterministic multilingual TranscriptReviewTests | No new live accuracy claim |
+| FR-028/029/030 | Existing presentation test expanded with ID-based speaker filter and original-text check | Search/filter local; full manual accessibility remains pending |
+| FR-034/036/037/038 | TranscriptReviewTests: rename, exclusion/restoration, merge validation/cancel, reload/staleness | FR-036 PARTIAL pending actual confirmation-dialog acceptance; other scoped VERIFIED statuses retained |
+| FR-048/054; NFR-024 | Existing evidence tests; speaker merge IDs unchanged; integrated AI-failure tests | Audible evidence routing/semantic corpus acceptance remain open |
+| FR-064 | LiveTranscriptionTests (3), existing realtime parser/config and live-stop tests | IMPLEMENTED / UNVERIFIED real stream/translation/overlay; no automatic reconnect |
+| FR-069; NFR-013/016 | Existing explicit-action/local-only recovery/provider-spy/concurrency tests; three IntegratedAiFailurePreservesCanonicalIdsAndPreviousReport cases | No automatic analysis added; no broad live-service guarantee |
+| NFR-014/023 | IntegratedAiFailurePreservesCanonicalIdsAndPreviousReport("budget"); existing AiOptimizationTests and AiProviderTests | PARTIAL: capacity/settings acceptance pending; oversized input blocks without HTTP |
+| NFR-017 | Existing AiProviderTests.SingleRequestPreservesStructuredBilingualContractAndCapturesUsage | PARTIAL: per-request usage exists; persistence/live billing remains open |
+| NFR-025/026/030 | Existing catalog/placeholders/reference and provider-spy tests, 373 keys | Scoped VERIFIED retained |
+| NFR-031-035 | Locked host portable tests and Compose config, preserved source inclusions/branding | Actual Linux and hardware acceptance remain pending |
+
+Current execution totals: 187 native + 98 portable = 285 test executions; the
+98 shared cases execute in both assemblies. There are 39 added distinct expanded
+cases, ten shared and 29 native-only. No existing test was removed or skipped.
+One existing cancellation test now asserts no resubmission after an ambiguous
+upload, preserving its concurrency/guard-release purpose under the safer policy.
+The complete scenario/results and unchanged-status rationale are in the Sprint 3 report.

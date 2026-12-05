@@ -1,5 +1,12 @@
 # Meeting Assistant Requirements
 
+> Current verification (Sprint 3, 5 December 2026): Sprint 2 and Sprint 4A are
+> integrated on `speakers` at starting commit `8c2237d`. Release build/publish pass;
+> 187 Windows and 98 portable tests pass with zero failures/skips. Catalogs have
+> 373 matching keys. Hardware/live-provider acceptance and actual Docker execution
+> remain open. Earlier milestone counts are historical. See the
+> [Sprint 3 implementation report](docs/SPRINT_3_IMPLEMENTATION_REPORT.md).
+
 Revision: 5 December 2026. This document supersedes the earlier architectural
 proposal. The repository implementation is the baseline for future work.
 
@@ -199,16 +206,16 @@ results. Existing code defaults and executed test results are identified separat
 | NFR-011 | Provide accessible keyboard and screen-reader operation. | MUST | PARTIAL | Focusable WPF controls; automation labels | Keyboard reaches every action with visible focus; inspect screen-reader names/order and normal text contrast >=4.5:1. |
 | NFR-012 | Keep verification reproducible without paid APIs. | MUST | VERIFIED | MeetingAssistant.Tests; temporary SQLite; provider doubles | On documented Windows/.NET 10 environment all native and portable tests pass without paid requests; fixture screenshots are labeled. |
 | NFR-013 | Avoid LLM calls for ordinary desktop operations. | MUST | PARTIAL | Local views/projections; explicit report queue | Instrument IReportProvider: navigation/search/rename/playback/export/language switching make zero calls; recording, validation and startup recovery make zero OpenAI calls. |
-| NFR-014 | Enforce configurable input and output token budgets. | MUST | NOT IMPLEMENTED | Planned AppSettings/OpenAI preflight extension | Proposed initial policy: 8000 estimated total input tokens including prompt/schema reserve and 2000 output tokens, subject to validated model support; invalid/oversize input prevents submission. |
+| NFR-014 | Enforce configurable input and output token budgets. | MUST | PARTIAL | Integrated TokenBudget/AnalysisProviderOptions; deployment settings pending | Integrated defaults: 64000 estimated input tokens, 8000 output, 80000 context with framing reserve; these are local policy limits, not verified model capacities. Invalid/oversize input prevents submission; deployment settings/capacity acceptance is pending. |
 | NFR-015 | Cache with complete input and policy identity. | MUST | PARTIAL | Fingerprint; WriteReportAsync; meeting_reports | Same input/model/prompt/schema/preprocessing versions reuse results; changing any identity consistently invalidates cache and stale warning. |
 | NFR-016 | Prevent duplicate concurrent analysis submissions. | MUST | VERIFIED | JobOrchestrator._scheduled; async commands; pending guard | 10 simultaneous requests for one meeting cause <=1 provider call while pending; failures/cancellation release guards safely. |
-| NFR-017 | Measure actual token usage and separate provider costs. | MUST | NOT IMPLEMENTED | Planned result/persistence/diagnostic usage metadata | Persist returned input/output/total usage, model, outcome and rate timestamp; label estimates and account Soniox audio separately. |
+| NFR-017 | Measure actual token usage and separate provider costs. | MUST | PARTIAL | ProviderUsage/GenerateAnalysisAsync; usage persistence pending | Persist returned input/output/total usage, model, outcome and rate timestamp; label estimates and account Soniox audio separately. |
 | NFR-018 | Bound Soniox dependency errors and retries. | MUST | PARTIAL | Soniox adapters; JobOrchestrator | Test auth/rate-limit/network/timeout/deletion and cancellation; preserve local audio/job IDs and disclose reconnect gaps under a total retry budget. |
 | NFR-019 | Bound OpenAI failures while retaining transcripts. | MUST | PARTIAL | OpenAiGpt54MiniProvider; report failure branch | Auth/timeout/refusal/truncation/invalid JSON shows report failure and retains transcript; explicit retries cannot loop or silently duplicate billing. |
 | NFR-020 | Provide diagnostics with sensitive-data controls. | MUST | PARTIAL | DiagnosticsLog; ILogger; optional binding trace | Errors include safe stage/IDs; canary secret/content tests confirm documented redaction and retention rules. |
 | NFR-021 | Deliver a repeatable Windows distribution. | MUST | NOT IMPLEMENTED | Start-MeetingAssistant.cmd; planned publish checklist | A clean supported Windows profile runs a documented artifact through record/import/export with runtime/codec/OS/architecture prerequisites declared. |
 | NFR-022 | Handle corrupt settings and write failures visibly. | MUST | PARTIAL | AppSettings.LoadOrDefault/Save; SettingsWindow; secret store | Corrupt settings/secrets, denied writes and full storage yield actionable feedback without silent settings loss or secret exposure. |
-| NFR-023 | Control oversized transcript analysis. | MUST | NOT IMPLEMENTED | Planned preflight and bounded chunk/aggregation policy | Ordinary input uses one request; over-budget input is blocked or explicitly approved for bounded chunks/aggregation retaining original IDs, with no silent truncation. |
+| NFR-023 | Control oversized transcript analysis. | MUST | PARTIAL | Integrated preflight rejection; chunking deferred | Ordinary input uses one request; over-budget input is blocked or explicitly approved for bounded chunks/aggregation retaining original IDs, with no silent truncation. |
 | NFR-024 | Expose AI draft grounding limits. | MUST | PARTIAL | ReportValidator; draft/unverified UI; evaluation corpus | Reject invalid quotations; review a TR/EN corpus for invented decisions/assignees and translation conflicts; never claim semantic guarantees from quote matches. |
 
 
@@ -240,13 +247,13 @@ results. Existing code defaults and executed test results are identified separat
 - Live captions/translation, glossary, room mode, floating captions, raw WAV
   export and automatic reporting already exist. Their remaining verification is
   retained; this documentation revision removes no application feature.
-- AutoGenerateReport defaults to true. Startup recovery can also reach report
-  generation. These billable triggers are distinct from opening a page/report.
-  Sprint 4 must reconcile them with informed low-cost operation.
+- AutoGenerateReport defaults to false; historical values remain readable but do
+  not authorize OpenAI. Startup recovery is local-only. Analysis requires an explicit
+  action; configured Soniox batch after normal stop/import is separately disclosed.
 - Normal analysis requests both languages together. Report language switching
   and side-by-side rendering read saved data only.
 
-## Counts and implementation distribution
+## Historical Sprint 1.1 status distribution
 
 Previous baseline: **69 FR / 24 NFR**. Sprint 1.1 adds **10 FR / 11 NFR** without renumbering existing IDs. Current total: **79 FR / 35 NFR**.
 
@@ -272,3 +279,38 @@ close/device timing remains manual. NFR-016 is VERIFIED within the ten-concurren
 controlled-provider scenario; this does not certify provider-side idempotency after
 a process crash. FR-014-FR-016, FR-019-FR-024 and NFR-005/NFR-009 retain hardware
 or broader acceptance gaps; synthetic captures cannot close those gates.
+
+## Sprint 3 implementation and acceptance boundary
+
+Requirement identifiers remain 79 FR / 35 NFR. Batch submission now checkpoints
+upload/job intent before POST, reuses known jobs/results, and blocks ambiguous
+resubmission across restart. Local configuration validation precedes new intent.
+Cancellation retains known IDs and marks recoverable state; startup remains local-only.
+Transcript normalization is deterministic without removing meaningful speech;
+speaker changes preserve segment/evidence IDs and the saved report. UI speaker
+filtering uses internal IDs and performs no external work. Self-merges reject.
+Live final batches retain multiple utterances, exact timed duplicates are ignored,
+and disconnect drains final content. Live reconnect now requires explicit action.
+
+FR-023/024/035 retain IMPLEMENTED / UNVERIFIED: injected-output tests are not
+audible hardware acceptance. FR-025 remains BLOCKED on authorized live acceptance;
+FR-027/032/036/064 and NFR-009/018 remain partial or unverified within their stated
+acceptance criteria. FR-031 text editing remains deferred SHOULD scope.
+NFR-014/017/023 are corrected to PARTIAL to reflect already-integrated Sprint 4A
+provider budgets, returned usage and oversized-input rejection. Persistent usage,
+settings integration and verified model capacities remain Sprint 4B work, not
+new Sprint 3 implementation. No live quality or billing claim is made.
+
+All current status totals are derived from the normative tables, not historical
+milestone summaries. Evidence and remaining gates are recorded in the Sprint 3
+report and traceability addendum.
+
+## Current Sprint 3 status distribution
+
+| Status | Count |
+|---|---:|
+| VERIFIED | 32 |
+| IMPLEMENTED / UNVERIFIED | 28 |
+| PARTIAL | 50 |
+| NOT IMPLEMENTED | 3 |
+| BLOCKED | 1 |

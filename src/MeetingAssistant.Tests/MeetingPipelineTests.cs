@@ -2,9 +2,11 @@ using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using MeetingAssistant.Core.Audio;
+using MeetingAssistant.Core.Analysis;
 using MeetingAssistant.Core.Config;
 using MeetingAssistant.Core.Data;
 using MeetingAssistant.Core.Export;
+using MeetingAssistant.Core.Localization;
 using MeetingAssistant.Core.Models;
 using MeetingAssistant.Core.Pipeline;
 using MeetingAssistant.Core.Providers;
@@ -288,7 +290,7 @@ public sealed class MeetingPipelineTests : IAsyncLifetime
         Assert.InRange(reader.TotalTime.TotalSeconds, 1.9, 2.2);
     }
 
-    private JobOrchestrator CreatePipeline(TestTranscriber stt, TestReportProvider report) =>
+    private JobOrchestrator CreatePipeline(TestTranscriber stt, IReportProvider report) =>
         new(_settings, _secrets, _repository, new MediaFoundationEncoderService(_settings), stt,
             new TranscriptPostProcessor(_settings), report, new ReportValidator(), NullLogger<JobOrchestrator>.Instance);
 
@@ -379,7 +381,10 @@ public sealed class MeetingPipelineTests : IAsyncLifetime
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
         stt.BeforeUpload = _ => Task.CompletedTask;
         await pipeline.ProcessMeetingAsync(meeting.Id);
-        Assert.Equal(1, stt.Uploads); Assert.Equal(0, report.Calls);
+        // The guard is released, but a transport-cancelled upload has an unknown
+        // outcome. Processing reports that durable block instead of uploading again.
+        Assert.Equal(0, stt.Uploads); Assert.Equal(1, stt.UploadAttempts); Assert.Equal(0, report.Calls);
+        Assert.Contains(AppText.Get("Transcription.AmbiguousSubmission"), (await _repository.GetMeetingAsync(meeting.Id))!.ErrorMessage);
     }
 
     [Fact]
@@ -486,6 +491,131 @@ public sealed class MeetingPipelineTests : IAsyncLifetime
         }, null);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AmbiguousSubmissionIsDurablyBlockedAcrossRestartWithoutDuplicateRequests(bool duringUpload)
+    {
+        var meeting = await CreateImportedMeetingAsync();
+        var stt = new TestTranscriber(); var report = new TestReportProvider();
+        if (duringUpload) stt.BeforeUpload = _ => throw new HttpRequestException("Lost upload response");
+        else stt.BeforeStart = _ => throw new HttpRequestException("Lost job response");
+        await using (var pipeline = CreatePipeline(stt, report)) await pipeline.ProcessMeetingAsync(meeting.Id);
+        var checkpoint = Assert.Single(JsonSerializer.Deserialize<List<ExternalTrackJobRef>>((await _repository.GetMeetingAsync(meeting.Id))!.ExternalJobsJson)!);
+        Assert.Equal(duringUpload, checkpoint.UploadPending);
+        Assert.Equal(!duringUpload, checkpoint.CreationPending);
+        stt.BeforeUpload = _ => Task.CompletedTask; stt.BeforeStart = _ => Task.CompletedTask;
+        _repository = new SqliteMeetingRepository(_settings); await _repository.InitializeAsync();
+        await using var restarted = CreatePipeline(stt, report);
+        await restarted.RecoverPendingJobsAsync();
+        await restarted.ProcessMeetingAsync(meeting.Id);
+        Assert.Equal(1, stt.UploadAttempts);
+        Assert.Equal(duringUpload ? 0 : 1, stt.Starts);
+        Assert.Equal(0, report.Calls);
+        Assert.Null(await _repository.GetTrackTranscriptAsync(meeting.Id, AudioChannelKind.Single));
+        Assert.Contains(AppText.Get("Transcription.AmbiguousSubmission"), (await _repository.GetMeetingAsync(meeting.Id))!.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task DefiniteRateLimitReusesUploadedFileOnExplicitRetry()
+    {
+        var meeting = await CreateImportedMeetingAsync();
+        var stt = new TestTranscriber { BeforeStart = _ => throw new HttpRequestException("Rate limited", null, HttpStatusCode.TooManyRequests) };
+        await using var pipeline = CreatePipeline(stt, new TestReportProvider());
+        await pipeline.ProcessMeetingAsync(meeting.Id);
+        stt.BeforeStart = _ => Task.CompletedTask;
+        await pipeline.ProcessMeetingAsync(meeting.Id);
+        Assert.Equal(1, stt.Uploads); Assert.Equal(2, stt.Starts);
+        Assert.Equal(MeetingStatus.TranscriptReady, (await _repository.GetMeetingAsync(meeting.Id))!.Status);
+    }
+
+    [Fact]
+    public async Task CancellationAfterJobResponseStillCheckpointsIdAndResumesWithoutResubmission()
+    {
+        var meeting = await CreateImportedMeetingAsync();
+        using var cancel = new CancellationTokenSource();
+        var stt = new TestTranscriber { BeforeStart = _ => { cancel.Cancel(); return Task.CompletedTask; } };
+        await using var pipeline = CreatePipeline(stt, new TestReportProvider());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pipeline.ProcessMeetingAsync(meeting.Id, cancel.Token));
+        var checkpoint = Assert.Single(JsonSerializer.Deserialize<List<ExternalTrackJobRef>>((await _repository.GetMeetingAsync(meeting.Id))!.ExternalJobsJson)!);
+        Assert.NotNull(checkpoint.ExternalJobId); Assert.False(checkpoint.CreationPending); Assert.False(checkpoint.Completed);
+        stt.BeforeStart = _ => Task.CompletedTask;
+        await pipeline.RecoverPendingJobsAsync(); await pipeline.ProcessMeetingAsync(meeting.Id);
+        Assert.Equal(1, stt.Uploads); Assert.Equal(1, stt.Starts);
+        Assert.Equal(MeetingStatus.TranscriptReady, (await _repository.GetMeetingAsync(meeting.Id))!.Status);
+    }
+
+    [Fact]
+    public async Task FailedJobCannotPersistATranscriptOrEraseAnExistingReport()
+    {
+        var meeting = await CreateImportedMeetingAsync();
+        await _repository.SaveReportAsync(new() { MeetingId = meeting.Id, ReportJson = "{\"retained\":true}" });
+        var stt = new TestTranscriber { JobStatus = AsyncSttJobStatus.Failed };
+        var report = new TestReportProvider();
+        await using var pipeline = CreatePipeline(stt, report);
+        await pipeline.ProcessMeetingAsync(meeting.Id);
+        Assert.Equal(MeetingStatus.Failed, (await _repository.GetMeetingAsync(meeting.Id))!.Status);
+        Assert.Null(await _repository.GetTrackTranscriptAsync(meeting.Id, AudioChannelKind.Single));
+        Assert.Equal("{\"retained\":true}", (await _repository.GetLatestReportAsync(meeting.Id))!.ReportJson);
+        Assert.Empty(stt.Fetched); Assert.Equal(0, report.Calls);
+    }
+
+    [Fact]
+    public async Task PollFailureReusesDurableJobOnNextExplicitOperation()
+    {
+        var meeting = await CreateImportedMeetingAsync();
+        var stt = new TestTranscriber { BeforeStatus = _ => throw new HttpRequestException("Unauthorized", null, HttpStatusCode.Unauthorized) };
+        await using var pipeline = CreatePipeline(stt, new TestReportProvider());
+        await pipeline.ProcessMeetingAsync(meeting.Id);
+        stt.BeforeStatus = _ => Task.CompletedTask;
+        await pipeline.ProcessMeetingAsync(meeting.Id);
+        await pipeline.ProcessMeetingAsync(meeting.Id);
+        Assert.Equal(1, stt.Uploads); Assert.Equal(1, stt.Starts); Assert.Single(stt.Fetched);
+    }
+
+    [Theory]
+    [InlineData("budget")]
+    [InlineData("malformed")]
+    [InlineData("timeout")]
+    public async Task IntegratedAiFailurePreservesCanonicalIdsAndPreviousReport(string failure)
+    {
+        var meeting = await CreateImportedMeetingAsync();
+        var stt = new TestTranscriber();
+        var handler = new AnalysisFailureHandler(failure);
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(100) };
+        var options = new AnalysisProviderOptions
+        {
+            Budget = failure == "budget" ? new TokenBudgetOptions(InputLimit: 1) : new(),
+            MaximumRateLimitRetries = 0
+        };
+        var ai = new OpenAiGpt54MiniProvider(http, _settings, _secrets, NullLogger<OpenAiGpt54MiniProvider>.Instance, options);
+        await using var pipeline = CreatePipeline(stt, ai);
+        await pipeline.ProcessMeetingAsync(meeting.Id);
+        var before = await _repository.GetTranscriptAsync(meeting.Id);
+        await _repository.SaveReportAsync(new() { MeetingId = meeting.Id, ReportJson = "{\"original\":true}", InputFingerprint = "old-version" });
+        Assert.Equal(0, handler.Calls);
+        await pipeline.ProcessMeetingAsync(meeting.Id, requestReport: true);
+        var after = await _repository.GetTranscriptAsync(meeting.Id);
+        Assert.Equal(JsonSerializer.Serialize(before), JsonSerializer.Serialize(after));
+        Assert.Equal("{\"original\":true}", (await _repository.GetLatestReportAsync(meeting.Id))!.ReportJson);
+        Assert.Equal(MeetingStatus.TranscriptReady, (await _repository.GetMeetingAsync(meeting.Id))!.Status);
+        Assert.Equal(failure == "budget" ? 0 : 1, handler.Calls);
+        Assert.Equal(1, stt.Starts); Assert.Equal(1, stt.Uploads);
+        var request = ReportGenerationRequest.FromTranscript(meeting, after.Speakers, after.Segments);
+        Assert.All(after.Segments, segment => Assert.Contains(segment.Id.ToString(), TranscriptPreparation.Prepare(request).Json));
+    }
+
+    private sealed class AnalysisFailureHandler(string failure) : HttpMessageHandler
+    {
+        public int Calls;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Calls++;
+            if (failure == "timeout") await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return new(HttpStatusCode.OK) { Content = new StringContent("{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"{}\"}}]}") };
+        }
+    }
+
     private sealed class TestSecrets : ISecretStore
     {
         public ApiSecrets Value { get; set; } = new("test-stt-key", "test-report-key");
@@ -532,6 +662,11 @@ public sealed class MeetingPipelineTests : IAsyncLifetime
     {
         public string ProviderName => "test-stt";
         public int Uploads { get; private set; }
+        public int UploadAttempts { get; private set; }
+        public int Starts { get; private set; }
+        public Func<CancellationToken, Task> BeforeStart { get; set; } = _ => Task.CompletedTask;
+        public Func<CancellationToken, Task> BeforeStatus { get; set; } = _ => Task.CompletedTask;
+        public AsyncSttJobStatus JobStatus { get; set; } = AsyncSttJobStatus.Completed;
         public int FileDeletionAttempts { get; private set; }
         public bool FailFileDeletion { get; set; }
         public string? FailFetchFor { get; set; }
@@ -546,16 +681,17 @@ public sealed class MeetingPipelineTests : IAsyncLifetime
         public Func<CancellationToken, Task> BeforeUpload { get; set; } = _ => Task.CompletedTask;
         public async Task<string> UploadAudioAsync(string path, CancellationToken ct = default)
         {
+            UploadAttempts++;
             await BeforeUpload(ct);
             ct.ThrowIfCancellationRequested();
             return $"file-{++Uploads}";
         }
 
-        public Task<string> StartTranscriptionJobAsync(string externalFileId, AsyncSttOptions options, CancellationToken ct = default) =>
-            Task.FromResult($"{externalFileId}-job");
+        public async Task<string> StartTranscriptionJobAsync(string externalFileId, AsyncSttOptions options, CancellationToken ct = default)
+        { Starts++; await BeforeStart(ct); return $"{externalFileId}-job"; }
 
-        public Task<AsyncSttJobState> GetJobStatusAsync(string id, CancellationToken ct = default) =>
-            Task.FromResult(new AsyncSttJobState(id, AsyncSttJobStatus.Completed, null));
+        public async Task<AsyncSttJobState> GetJobStatusAsync(string id, CancellationToken ct = default)
+        { ct.ThrowIfCancellationRequested(); await BeforeStatus(ct); return new(id, JobStatus, null); }
 
         public Task<AsyncSttTranscriptResult> FetchTranscriptAsync(string id, CancellationToken ct = default)
         {

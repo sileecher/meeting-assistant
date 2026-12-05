@@ -1,5 +1,12 @@
 # Meeting Assistant Architecture
 
+> Current verification (Sprint 3, 5 December 2026): Sprint 2 and Sprint 4A are
+> integrated on `speakers` at starting commit `8c2237d`. Release build/publish pass;
+> 187 Windows and 98 portable tests pass with zero failures/skips. Catalogs have
+> 373 matching keys. Hardware/live-provider acceptance and actual Docker execution
+> remain open. Earlier milestone counts are historical. See the
+> [Sprint 3 implementation report](SPRINT_3_IMPLEMENTATION_REPORT.md).
+
 Revision: 5 December 2026. This describes the current repository. Explicitly
 **planned** sections are future work. Acceptance status/evidence live in
 [requirements](../MEETING_ASSISTANT_REQUIREMENTS.md), [traceability](REQUIREMENTS_TRACEABILITY_MATRIX.md)
@@ -201,10 +208,10 @@ ten-second timeouts and treat missing resources as already removed. Tests verify
 controlled recovery, not live availability or guaranteed deletion at the provider.
 
 Optional live translation creates one/two streams and supports endpoint/final
-tokens, keepalive and reconnect delays capped at 30 seconds. Provisional text is
-presentation-only; final live segments/translations persist separately. The adapter
-does not durably replay audio sent while disconnected, so reconnect is not promised
-lossless. Once selected, the batch final source is canonical for UI/export/analysis.
+tokens and keepalive. Sprint 3 requires explicit restart after interruption;
+there is no automatic reconnect or durable audio replay. Provisional text is
+presentation-only; final live segments/translations persist separately. Once
+selected, the batch final source is canonical for UI/export/analysis.
 
 ### Existing activity gate
 
@@ -239,13 +246,15 @@ flowchart TD
     Filter --> Fingerprint[Compute input SHA-256 fingerprint]
     Fingerprint --> Cache{Latest fingerprint and model match?}
     Cache -->|yes| Reuse[Reuse saved report without AI]
-    Cache -->|no| Request[One OpenAI bilingual structured request]
+    Cache -->|no| Budget[Existing Sprint 4A token preflight]
+    Budget -->|within policy| Request[One OpenAI bilingual structured request]
+    Budget -->|over budget| Retain
     Request --> Parse[Check completion and parse JSON]
     Parse --> Validate[Validate quotations and supported fields]
     Validate --> Store[Save report version and fingerprint]
     Request -->|failure| Retain[Keep transcript and show report error]
-    Filter -. planned .-> Budget[Token preflight and configurable limits]
-    Request -. planned .-> Meter[Record returned usage and cost metadata]
+    Request --> Meter[Return usage metadata to adapter caller]
+    Meter -. Sprint 4B .-> PersistUsage[Persist usage and full policy identity]
 ```
 
 ReportGenerationRequest.FromTranscript removes fillers, excluded speech,
@@ -260,10 +269,12 @@ actions, consensus, disagreements, questions and meeting type in Turkish/English
 The prompt treats transcript content as untrusted data and forbids invented
 commitments/assignees/dates. Instructions alone do not guarantee factual correctness.
 
-The adapter rejects refusal, incomplete finish reasons, empty content and JSON
-parse errors. It has no internal retry loop, token counter, explicit output token
-parameter, usage extraction or configurable input budget. Failure returns the
-pipeline to TranscriptReady with a report-specific error while keeping final speech.
+The integrated Sprint 4A adapter rejects refusal, incomplete finish reasons, empty
+content, malformed structure and invalid evidence. It estimates input conservatively,
+enforces configured input/output limits, extracts returned usage and permits only
+bounded temporary rate-limit retries. Failure returns the pipeline to TranscriptReady
+with a report-specific error while retaining final speech and any existing report.
+The orchestrator does not yet persist the detailed usage/complete policy identity.
 
 ReportValidator retains exact contiguous quotes referencing active segments,
 marks invalid/unverified items, resolves speaker-backed assignees and limits date
@@ -441,3 +452,68 @@ are retained. No recovery job is automatically submitted. Pending remote cleanup
 is retained for a later explicit processing action. No database migration is needed.
 Optional live stop drains pending final-caption persistence and disposes every stream
 even if one disconnect fails. In-memory buffers lost to a hard crash cannot be restored.
+
+## Sprint 3 integration and submission state
+
+```mermaid
+flowchart TD
+    Audio[Validated local audio] --> Cache{Durable channel result?}
+    Cache -->|yes| Tokens[Saved provider tokens]
+    Cache -->|no| Check{Known job or uncertain submission?}
+    Check -->|known job| Poll[Poll same job ID]
+    Check -->|uncertain| Block[Local error: reconcile provider outcome]
+    Check -->|new| Intent[Persist upload intent]
+    Intent --> Upload[POST file once]
+    Upload --> File[Persist file ID and job intent]
+    File --> Create[POST transcription once]
+    Create --> Job[Persist job ID despite caller cancellation]
+    Job --> Poll
+    Poll --> Tokens
+    Tokens --> Post[Deterministic token order and filler flags]
+    Post --> Canonical[Transactional canonical transcript]
+    Tokens --> Cleanup[Checkpoint remote deletion after durable result]
+    Canonical --> Review[Local speaker edits, filters and playback]
+    Review --> Stale[Compare persisted report fingerprint]
+    Review --> Explicit[Explicit analysis action]
+    Explicit --> Prepare[Existing Sprint 4A compact preparation and budget]
+    Prepare --> Report[Existing strict OpenAI adapter and grounding checks]
+```
+
+`ExternalTrackJobRef.UploadPending` and `CreationPending` are optional JSON
+booleans in the existing meeting checkpoint column. Old JSON defaults to false;
+no database migration is introduced. Intent remains set on timeout/network/5xx,
+unknown response or in-flight cancellation. Known rejecting 4xx responses clear
+the applicable intent so an explicit retry can reuse an uploaded file. Known IDs
+and complete channel results are reused. Startup performs local recovery only.
+An ambiguous intent conservatively requires provider reconciliation; no undocumented
+idempotency header or forced reset action is used.
+
+Local configuration validation occurs before new request intent. Soniox HTTP
+failures map to localized messages without provider response text/reason phrases;
+user cancellation retains checkpoints and a recoverable state. Polls are bounded
+by the existing 30-minute deadline, with two-second ordinary/five-second transient
+waits. Upload/create have no automatic retry. Fetch failure requires explicit retry
+against the same job. Remote cleanup is attempted only after a durable channel result,
+with ten-second per-resource timeout; startup does not invoke cleanup.
+
+Live sessions no longer create fresh sockets automatically. They drain final
+messages for up to three seconds at stop, preserve final buffered speech, serialize
+commits and retain all endpoints in a batch. Exact timed final-token repeats are
+ignored; untimed tokens are not deduplicated by guessed text identity. Batch refined
+speech remains canonical. Live recovery/replay with verified timeline semantics is
+not implemented. Optional translation and captions retain their existing boundaries.
+
+Playback still defaults to native WasapiOut. An injected IWavePlayer factory supports
+silent tests; seek/sample bounds, polling cancellation, stale callbacks and idempotent
+disposal are guarded. UI speaker filtering compares IDs, including excluded speakers;
+the clear action restores all speakers. Speaker mutations recompute report staleness
+from the saved fingerprint without regeneration. Physical output accuracy is unverified.
+
+Integrated Sprint 4A already provides compact preparation, strict shape/evidence
+validation, conservative UTF-8 token estimates, output caps, usage extraction and
+bounded rate-limit retries. Detailed usage/identity is returned by the adapter but
+the orchestrator still persists only its existing report result/fingerprint/model.
+Full persistent cache-policy identity, settings and usage are deferred Sprint 4B
+integration work. Default guardrails are 64,000 estimated input / 8,000 output /
+80,000 context, not verified model capabilities. Earlier planned-only text is
+superseded by these integrated findings.

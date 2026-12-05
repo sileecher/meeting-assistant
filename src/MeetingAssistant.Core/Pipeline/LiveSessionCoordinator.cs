@@ -76,6 +76,7 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
     {
         _meetingId = meeting.Id;
         lock (_pendingLock) _acceptTokens = true;
+        _lastCommit = Task.CompletedTask;
         _localMultiSpeaker = meeting.LocalMultiSpeaker;
         _seqCounter = 0;
         _speakers.Clear();
@@ -167,7 +168,7 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
             return;
 
         LiveCaptionDraftEvent? draftToEmit = null;
-        CommittedDraft? toCommit = null;
+        var commits = new List<CommittedDraft>();
 
         lock (state.Sync)
         {
@@ -176,6 +177,15 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
 
             foreach (var tok in batch.Tokens)
             {
+                if (tok.IsFinal && !tok.IsEndpoint && tok.StartMs.HasValue && tok.EndMs.HasValue &&
+                    !state.SeenFinalTokens.Add(tok))
+                    continue;
+                if (tok.IsFinal && !tok.IsEndpoint && tok.TranslationStatus != TranslationTokenStatus.Translation &&
+                    state.HasFinalContent && !string.IsNullOrWhiteSpace(tok.Speaker) &&
+                    !string.Equals(tok.Speaker, state.CurrentSpeaker, StringComparison.Ordinal))
+                {
+                    if (state.FlushFinal(batch.Channel) is { } turn) commits.Add(turn);
+                }
                 if (!string.IsNullOrWhiteSpace(tok.Speaker))
                     state.CurrentSpeaker = tok.Speaker;
                 if (!string.IsNullOrWhiteSpace(tok.Language) && tok.TranslationStatus != TranslationTokenStatus.Translation)
@@ -183,7 +193,7 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
 
                 if (tok.IsEndpoint)
                 {
-                    toCommit = state.FlushFinal(batch.Channel);
+                    if (state.FlushFinal(batch.Channel) is { } utterance) commits.Add(utterance);
                     continue;
                 }
 
@@ -195,10 +205,15 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
                     }
                     else
                     {
-                        if (tok.StartMs.HasValue && !state.StartMs.HasValue)
-                            state.StartMs = tok.StartMs;
+                        state.OriginalTokens.Add(tok with
+                        {
+                            StartMs = Math.Max(0, tok.StartMs ?? state.EndMs ?? 0),
+                            EndMs = Math.Max(0, tok.EndMs ?? tok.StartMs ?? state.EndMs ?? 0)
+                        });
+                        if (tok.StartMs.HasValue)
+                            state.StartMs = Math.Min(state.StartMs ?? long.MaxValue, Math.Max(0, tok.StartMs.Value));
                         if (tok.EndMs.HasValue)
-                            state.EndMs = tok.EndMs;
+                            state.EndMs = Math.Max(state.EndMs ?? 0, tok.EndMs.Value);
                         state.FinalOriginal.Append(tok.Text);
                     }
                 }
@@ -212,7 +227,9 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
             }
 
             if (batch.Finished && state.HasFinalContent)
-                toCommit ??= state.FlushFinal(batch.Channel);
+            {
+                if (state.FlushFinal(batch.Channel) is { } last) commits.Add(last);
+            }
 
             var speakerLabel = ResolveDisplaySpeakerName(batch.Channel, state.CurrentSpeaker);
             var combinedOrig = (state.FinalOriginal.ToString() + draftOrig.ToString()).Trim();
@@ -232,12 +249,15 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
         if (draftToEmit is not null)
             DraftUpdated?.Invoke(this, draftToEmit);
 
-        if (toCommit is not null)
+        foreach (var toCommit in commits)
         {
             lock (_pendingLock)
             {
                 if (!_acceptTokens || _meetingId is null) return;
-                var task = PersistAndEmitFinalAsync(toCommit, _meetingId);
+                // Serialize durable commits so speaker statistics and sequence IDs
+                // cannot race when several utterances arrive in the same frame.
+                var task = PersistAfterAsync(_lastCommit, toCommit, _meetingId);
+                _lastCommit = task;
                 _pendingCommits.Add(task);
                 _ = task.ContinueWith(completed =>
                 {
@@ -245,6 +265,14 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
                 }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
         }
+    }
+
+    private Task _lastCommit = Task.CompletedTask;
+
+    private async Task PersistAfterAsync(Task previous, CommittedDraft committed, string meetingId)
+    {
+        await previous.ConfigureAwait(false);
+        await PersistAndEmitFinalAsync(committed, meetingId).ConfigureAwait(false);
     }
 
     private async Task PersistAndEmitFinalAsync(CommittedDraft committed, string meetingId)
@@ -310,7 +338,8 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to persist live finalized caption.");
+            _logger.LogError("Failed to persist live finalized caption ({FailureType}).", ex.GetType().Name);
+            StatusMessage?.Invoke(this, AppText.Get("Transcription.ServiceFailure"));
         }
     }
 
@@ -325,15 +354,17 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
 
     public async Task StopAsync()
     {
-        lock (_pendingLock) _acceptTokens = false;
-        foreach (var (_, client) in _streams)
+        foreach (var (channel, client) in _streams)
         {
-            client.TokenBatchReceived -= OnTokenBatchReceived;
             try { await client.DisconnectAsync().ConfigureAwait(false); }
             catch (Exception ex) { _logger.LogWarning(ex, "Live disconnect failed"); }
+            // Preserve final speech even if the endpoint/finished frame was lost.
+            OnTokenBatchReceived(this, new RealtimeTokenBatch(channel, [], true));
+            client.TokenBatchReceived -= OnTokenBatchReceived;
             try { await client.DisposeAsync().ConfigureAwait(false); }
             catch (Exception ex) { _logger.LogWarning(ex, "Live stream disposal failed"); }
         }
+        lock (_pendingLock) _acceptTokens = false;
         _streams.Clear();
         Task[] pending;
         lock (_pendingLock) pending = _pendingCommits.ToArray();
@@ -356,7 +387,9 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
     private sealed class ChannelBufferState
     {
         public object Sync { get; } = new();
+        public HashSet<RealtimeToken> SeenFinalTokens { get; } = new();
         public StringBuilder FinalOriginal { get; } = new();
+        public List<RealtimeToken> OriginalTokens { get; } = new();
         public StringBuilder FinalTranslation { get; } = new();
         public string? CurrentSpeaker { get; set; }
         public string OriginalLanguage { get; set; } = "tr";
@@ -367,14 +400,15 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
 
         public CommittedDraft? FlushFinal(AudioChannelKind channel)
         {
-            var orig = FinalOriginal.ToString().Trim();
+            var orig = string.Concat(OriginalTokens.OrderBy(t => t.StartMs).ThenBy(t => t.EndMs).Select(t => t.Text)).Trim();
             var trans = FinalTranslation.ToString().Trim();
             var st = StartMs ?? 0;
-            var en = EndMs ?? st;
+            var en = Math.Max(st, EndMs ?? st);
             var spk = CurrentSpeaker;
             var lang = OriginalLanguage;
 
             FinalOriginal.Clear();
+            OriginalTokens.Clear();
             FinalTranslation.Clear();
             StartMs = null;
             EndMs = null;

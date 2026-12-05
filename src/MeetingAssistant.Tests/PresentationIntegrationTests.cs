@@ -230,6 +230,13 @@ public class PresentationIntegrationTests
             vm.OpenEvidenceCommand.Execute(new EvidenceCitation(id, segment.Text));
             Assert.Equal(0, vm.DetailTabIndex);
             var sp = Assert.Single(vm.ActiveSpeakers);
+            vm.TranscriptSpeakerFilter = sp;
+            Assert.Single(vm.Captions);
+            vm.TranscriptSpeakerFilter = new SpeakerItemViewModel(new SpeakerRecord { Id = "absent-filter", DisplayName = sp.DisplayName });
+            Assert.Empty(vm.Captions);
+            vm.ClearTranscriptSpeakerFilterCommand.Execute(null);
+            Assert.Single(vm.Captions);
+            Assert.Equal(segment.Text, Assert.Single((await repo.GetTranscriptAsync(meeting.Id)).Segments).Text);
             sp.DisplayName = "Deniz";
             await vm.SaveSpeakerNameCommand.ExecuteAsync(sp);
             Assert.Equal("Deniz", Assert.Single(await repo.GetSpeakersAsync(meeting.Id)).DisplayName);

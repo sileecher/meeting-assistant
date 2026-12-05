@@ -359,5 +359,17 @@
   "Recording.MicrophoneUnavailable": "The selected microphone is unavailable or could not initialize. Check its connection and microphone permissions.",
   "Recording.TargetUnavailable": "The selected application is unavailable. Select a running application before recording.",
   "Recording.DiskFull": "Insufficient disk space to save audio. Free space and retry; existing audio is preserved.",
-  "Recording.FileCreationFailed": "The audio file could not be created. Check storage permissions and available disk space."
+  "Recording.FileCreationFailed": "The audio file could not be created. Check storage permissions and available disk space.",
+  "Transcription.AmbiguousSubmission": "The upload or transcription submission may have reached Soniox. Automatic resubmission is blocked to prevent duplicate usage. Reconcile the saved track with the provider before retrying.",
+  "Transcription.InvalidConfiguration": "The Soniox endpoint configuration is invalid. Use a secure HTTPS or WSS endpoint.",
+  "Transcription.Authentication": "Soniox authentication failed. Check the configured API key and project access before retrying.",
+  "Transcription.RateLimited": "Soniox is rate limited. Wait before explicitly retrying; saved jobs will be reused.",
+  "Transcription.InvalidRequest": "Soniox rejected the audio or request. Check the audio format, model access and request configuration.",
+  "Transcription.ServiceFailure": "Soniox could not complete the request. Local audio and saved checkpoints are preserved.",
+  "Transcription.JobFailed": "Soniox reported a failed transcription job. Local audio is preserved for review.",
+  "Transcription.LiveInterrupted": "Live transcription stopped. The connection will not restart automatically. Saved captions and local recording are preserved; review the recording before starting another live session.",
+  "Transcription.LiveAlreadyConnected": "A live transcription session already exists. Stop it before starting another session.",
+  "UiTranscriptSpeakerFilter": "Filter by speaker",
+  "UiAllTranscriptSpeakers": "All speakers",
+  "Transcription.Cancelled": "Processing was cancelled. Local audio, completed transcripts and job checkpoints are preserved. Review the saved state before explicitly retrying."
 }

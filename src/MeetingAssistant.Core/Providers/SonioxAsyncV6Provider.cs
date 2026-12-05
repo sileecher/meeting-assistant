@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace MeetingAssistant.Core.Providers;
 
 /// <summary>
-/// Asynchronous batch STT + diarization adapter for Soniox stt-async-v6 (~$0.10/hr, up to 5 hours).
+/// Asynchronous batch STT + diarization adapter for Soniox stt-async-v6.
 /// Supports StructuredContext, language hints, crash-recovery polling, and remote file deletion.
 /// </summary>
 public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
@@ -36,6 +36,7 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
 
     public async Task<string> UploadAudioAsync(string localAudioPath, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         using var req = CreateRequest(HttpMethod.Post, "/files");
         using var form = new MultipartFormDataContent();
         await using var fileStream = File.OpenRead(localAudioPath);
@@ -44,9 +45,9 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
         form.Add(streamContent, "file", Path.GetFileName(localAudioPath));
         req.Content = form;
 
-        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        using var resp = await SendAsync(req, ct).ConfigureAwait(false);
         var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
+        EnsureSuccess(resp);
 
         using var doc = JsonDocument.Parse(body);
         var fileId = doc.RootElement.GetProperty("id").GetString();
@@ -62,6 +63,7 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
         AsyncSttOptions options,
         CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var payload = new JsonObject
         {
             ["model"] = "stt-async-v6",
@@ -89,9 +91,9 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
         using var req = CreateRequest(HttpMethod.Post, "/transcriptions");
         req.Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
 
-        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        using var resp = await SendAsync(req, ct).ConfigureAwait(false);
         var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
+        EnsureSuccess(resp);
 
         using var doc = JsonDocument.Parse(body);
         var jobId = doc.RootElement.GetProperty("id").GetString();
@@ -104,16 +106,17 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
 
     public async Task<AsyncSttJobState> GetJobStatusAsync(string externalJobId, CancellationToken ct = default)
     {
-        using var req = CreateRequest(HttpMethod.Get, $"/transcriptions/{externalJobId}");
-        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        using var req = CreateRequest(HttpMethod.Get, $"/transcriptions/{Uri.EscapeDataString(externalJobId)}");
+        using var resp = await SendAsync(req, ct).ConfigureAwait(false);
         var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
+        EnsureSuccess(resp);
 
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
-        var rawStatus = root.TryGetProperty("status", out var sProp) ? sProp.GetString()?.ToLowerInvariant() : "queued";
+        var rawStatus = root.TryGetProperty("status", out var sProp) && sProp.ValueKind == JsonValueKind.String ? sProp.GetString()?.ToLowerInvariant() : null;
         var errorMessage = root.TryGetProperty("error_message", out var eProp) && eProp.ValueKind == JsonValueKind.String
-            ? eProp.GetString()
+            ? AppText.Get("Transcription.JobFailed")
             : null;
 
         var status = rawStatus switch
@@ -130,10 +133,11 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
 
     public async Task<AsyncSttTranscriptResult> FetchTranscriptAsync(string externalJobId, CancellationToken ct = default)
     {
-        using var req = CreateRequest(HttpMethod.Get, $"/transcriptions/{externalJobId}/transcript");
-        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        using var req = CreateRequest(HttpMethod.Get, $"/transcriptions/{Uri.EscapeDataString(externalJobId)}/transcript");
+        using var resp = await SendAsync(req, ct).ConfigureAwait(false);
         var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
+        EnsureSuccess(resp);
 
         return ParseTranscriptPayload(externalJobId, body);
     }
@@ -146,10 +150,11 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
 
     private async Task DeleteAsync(string path, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         using var req = CreateRequest(HttpMethod.Delete, path);
-        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        using var resp = await SendAsync(req, ct).ConfigureAwait(false);
         if (resp.StatusCode != HttpStatusCode.NotFound)
-            resp.EnsureSuccessStatusCode();
+            EnsureSuccess(resp);
     }
 
     public static AsyncSttTranscriptResult ParseTranscriptPayload(string externalJobId, string json)
@@ -157,11 +162,17 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
         using var doc = JsonDocument.Parse(json);
         var tokens = new List<AsyncSttToken>();
 
-        if (!doc.RootElement.TryGetProperty("tokens", out var arr) || arr.ValueKind != JsonValueKind.Array)
+        if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("tokens", out var arr) || arr.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException(AppText.Get("Message066"));
+
+        if (doc.RootElement.TryGetProperty("id", out var id) &&
+            (id.ValueKind != JsonValueKind.String || id.GetString() != externalJobId))
             throw new InvalidDataException(AppText.Get("Message066"));
 
         foreach (var item in arr.EnumerateArray())
         {
+                if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("text", out var tokenText) || tokenText.ValueKind != JsonValueKind.String)
+                    throw new InvalidDataException(AppText.Get("Message066"));
                 var text = item.TryGetProperty("text", out var tProp) ? tProp.GetString() ?? string.Empty : string.Empty;
                 var startMs = item.TryGetProperty("start_ms", out var stProp) && stProp.ValueKind == JsonValueKind.Number &&
                     stProp.TryGetInt64(out var st) ? Math.Max(0, st) : tokens.LastOrDefault()?.EndMs ?? 0;
@@ -187,15 +198,52 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
         return new AsyncSttTranscriptResult(externalJobId, tokens, rawText);
     }
 
-    private HttpRequestMessage CreateRequest(HttpMethod method, string relativePath)
+    public void ValidateConfiguration()
     {
         var apiKey = _secretStore.Load().SonioxApiKey;
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new InvalidOperationException(AppText.Get("Message068"));
 
+        var baseUrl = _settings.SonioxApiBaseUrl?.TrimEnd('/');
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var endpoint) || endpoint.Scheme != Uri.UriSchemeHttps ||
+            !string.IsNullOrEmpty(endpoint.UserInfo) || !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment))
+            throw new InvalidOperationException(AppText.Get("Transcription.InvalidConfiguration"));
+    }
+
+    private HttpRequestMessage CreateRequest(HttpMethod method, string relativePath)
+    {
+        ValidateConfiguration();
+        var apiKey = _secretStore.Load().SonioxApiKey;
         var baseUrl = _settings.SonioxApiBaseUrl.TrimEnd('/');
         var req = new HttpRequestMessage(method, $"{baseUrl}{relativePath}");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         return req;
+    }
+
+    private static void EnsureSuccess(HttpResponseMessage response)
+    {
+        if (response.IsSuccessStatusCode) return;
+        var key = response.StatusCode switch
+        {
+            HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "Transcription.Authentication",
+            HttpStatusCode.TooManyRequests => "Transcription.RateLimited",
+            HttpStatusCode.BadRequest or HttpStatusCode.UnsupportedMediaType or HttpStatusCode.UnprocessableEntity => "Transcription.InvalidRequest",
+            _ => "Transcription.ServiceFailure"
+        };
+        // Do not include provider bodies/reason phrases: they may echo private input.
+        throw new HttpRequestException(AppText.Get(key), null, response.StatusCode);
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        try { return await _http.SendAsync(request, ct).ConfigureAwait(false); }
+        catch (HttpRequestException ex)
+        {
+            throw new HttpRequestException(AppText.Get("Transcription.ServiceFailure"), null, ex.StatusCode);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException(AppText.Get("Message047"));
+        }
     }
 }

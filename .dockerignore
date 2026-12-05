@@ -1,4 +1,7 @@
 # Deny by default: no user audio, transcript, database, key, local config or build output.
+/.worktrees/
+/.tmp/
+/artifacts/
 **
 !Directory.Build.props
 !src/

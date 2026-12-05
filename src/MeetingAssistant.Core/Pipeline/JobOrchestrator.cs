@@ -198,6 +198,13 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 await SetStatusAsync(meeting, MeetingStatus.TranscriptReady,
                     AppText.Get("Message039"), ct).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            var status = transcriptReady ? MeetingStatus.TranscriptReady : MeetingStatus.Recorded;
+            await SetStatusAsync(meeting, status, AppText.Get("Transcription.Cancelled"), CancellationToken.None,
+                AppText.Get("Transcription.Cancelled")).ConfigureAwait(false);
+            throw;
+        }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogError(ex, "Meeting pipeline failed for {MeetingId}", meetingId);
@@ -284,22 +291,43 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 new ExternalTrackJobRef(track.Channel, null, null, false, false);
             if (job.ExternalJobId is null)
             {
+                _asyncStt.ValidateConfiguration();
+                // Persist intent BEFORE a non-idempotent request. An interrupted/lost
+                // response cannot safely be retried without provider reconciliation.
+                if (job.UploadPending || job.CreationPending)
+                    throw new InvalidOperationException(AppText.Get("Transcription.AmbiguousSubmission"));
                 if (job.ExternalFileId is null || job.RemoteFileDeleted)
                 {
-                    var fileId = await _asyncStt.UploadAudioAsync(track.EncodedM4aPath!, ct).ConfigureAwait(false);
-                    job = job with { ExternalFileId = fileId, RemoteFileDeleted = false };
+                    job = job with { UploadPending = true };
                     await SaveJobRefAsync(meeting, jobs, job, ct).ConfigureAwait(false);
+                    try
+                    {
+                        var fileId = await _asyncStt.UploadAudioAsync(track.EncodedM4aPath!, ct).ConfigureAwait(false);
+                        job = job with { ExternalFileId = fileId, RemoteFileDeleted = false, UploadPending = false };
+                        await SaveJobRefAsync(meeting, jobs, job, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (HttpRequestException ex) when (IsDefiniteRejection(ex))
+                    {
+                        await SaveJobRefAsync(meeting, jobs, job with { UploadPending = false }, CancellationToken.None).ConfigureAwait(false);
+                        throw;
+                    }
                 }
                 var options = new AsyncSttOptions { Channel = track.Channel, EnableSpeakerDiarization = !isSingleLocal, Glossary = glossary };
+                job = job with { CreationPending = true };
+                await SaveJobRefAsync(meeting, jobs, job, ct).ConfigureAwait(false);
                 try
                 {
                     var jobId = await _asyncStt.StartTranscriptionJobAsync(job.ExternalFileId!, options, ct).ConfigureAwait(false);
-                    job = job with { ExternalJobId = jobId, RemoteJobDeleted = false, Completed = false };
-                    await SaveJobRefAsync(meeting, jobs, job, ct).ConfigureAwait(false);
+                    job = job with { ExternalJobId = jobId, RemoteJobDeleted = false, Completed = false, CreationPending = false };
+                    await SaveJobRefAsync(meeting, jobs, job, CancellationToken.None).ConfigureAwait(false);
                 }
-                catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+                catch (HttpRequestException ex) when (IsDefiniteRejection(ex))
                 {
-                    await SaveJobRefAsync(meeting, jobs, job with { ExternalFileId = null }, ct).ConfigureAwait(false);
+                    await SaveJobRefAsync(meeting, jobs, job with
+                    {
+                        CreationPending = false,
+                        ExternalFileId = ex.StatusCode == HttpStatusCode.NotFound ? null : job.ExternalFileId
+                    }, CancellationToken.None).ConfigureAwait(false);
                     throw;
                 }
             }
@@ -462,6 +490,11 @@ public sealed class JobOrchestrator : IAsyncDisposable
     private static bool IsTransient(HttpRequestException error) =>
         error.StatusCode is null or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests ||
         (int?)error.StatusCode >= 500;
+
+    private static bool IsDefiniteRejection(HttpRequestException error) =>
+        error.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or
+            HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.RequestEntityTooLarge or
+            HttpStatusCode.UnsupportedMediaType or HttpStatusCode.UnprocessableEntity or HttpStatusCode.TooManyRequests;
 
     public async ValueTask DisposeAsync()
     {

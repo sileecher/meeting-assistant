@@ -30,7 +30,8 @@ public sealed record CaptionDisplayItem(
     bool IsExcluded = false,
     string? ReviewLabel = null,
     bool IsSegmentExcluded = false,
-    bool CanChangeReportInclusion = false)
+    bool CanChangeReportInclusion = false,
+    string? SpeakerId = null)
 {
     public string ReportActionLabel => IsSegmentExcluded ? AppText.Get("Message070") : AppText.Get("Message071");
 }
@@ -131,6 +132,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _hideFillers;
     [ObservableProperty] private bool _hideExcludedSpeech;
     [ObservableProperty] private SpeakerItemViewModel? _mergeTargetSpeaker;
+    [ObservableProperty] private SpeakerItemViewModel? _transcriptSpeakerFilter;
 
     [ObservableProperty] private bool _isRecording;
     [ObservableProperty] private string _statusText = AppText.Get("Message075");
@@ -222,9 +224,16 @@ public partial class MainViewModel : ObservableObject
     partial void OnTranscriptSearchQueryChanged(string value) => ApplyTranscriptFilter();
     partial void OnHideFillersChanged(bool value) => ApplyTranscriptFilter();
     partial void OnHideExcludedSpeechChanged(bool value) => ApplyTranscriptFilter();
+    partial void OnTranscriptSpeakerFilterChanged(SpeakerItemViewModel? value) => ApplyTranscriptFilter();
+
+    [RelayCommand]
+    private void ClearTranscriptSpeakerFilter() => TranscriptSpeakerFilter = null;
+
+    public IEnumerable<SpeakerItemViewModel> TranscriptSpeakers => ActiveSpeakers.Concat(FilteredSpeakers);
 
     partial void OnSelectedMeetingChanged(MeetingRecord? value)
     {
+        _playbackService.Stop();
         _loadedReport = null;
         BuildReportSections();
         NotifyDetail();
@@ -645,7 +654,7 @@ public partial class MainViewModel : ObservableObject
         if (item is null || !HasLoadedMeeting())
             return;
         if (LoadPlayback(ResolvePlayableAudioPath(SelectedMeeting!)))
-            _playbackService.SeekAndPlay(item.StartMs);
+            _playbackService.SeekAndPlay(item.StartMs, item.EndMs);
     }
 
     [RelayCommand]
@@ -824,6 +833,7 @@ public partial class MainViewModel : ObservableObject
                 return;
 
             bool meetingChanged = _loadedMeetingId != meeting.Id;
+            if (meetingChanged) TranscriptSpeakerFilter = null;
             _loadedMeetingId = meeting.Id;
             _loadedSpeakerRecords = speakers.ToList();
             _loadedSegments = segments.ToList();
@@ -840,6 +850,9 @@ public partial class MainViewModel : ObservableObject
                     ActiveSpeakers.Add(item);
             }
             MergeTargetSpeaker = ActiveSpeakers.FirstOrDefault(speaker => speaker.SpeakerId == targetId);
+            var filterId = TranscriptSpeakerFilter?.SpeakerId;
+            OnPropertyChanged(nameof(TranscriptSpeakers));
+            TranscriptSpeakerFilter = TranscriptSpeakers.FirstOrDefault(speaker => speaker.SpeakerId == filterId);
 
             var spkMap = speakers.ToDictionary(s => s.Id);
             _allLoadedCaptions = segments.Select(segment =>
@@ -852,7 +865,8 @@ public partial class MainViewModel : ObservableObject
                     segment.PrimaryLanguage, segment.EffectiveText, translations.GetValueOrDefault(segment.Id),
                     segment.IsFiller, excluded,
                     excluded ? AppText.Get("Message143") : speaker?.NeedsReview == true ? AppText.Get("Message144") : null,
-                    segment.IsExcludedFromReport, CanChangeReportInclusion: !segment.IsFiller && speaker?.IsFiltered != true);
+                    segment.IsExcludedFromReport, CanChangeReportInclusion: !segment.IsFiller && speaker?.IsFiltered != true,
+                    SpeakerId: segment.SpeakerId);
             }).ToList();
             ApplyTranscriptFilter();
 
@@ -958,6 +972,8 @@ public partial class MainViewModel : ObservableObject
         Captions.Clear();
         var q = TranscriptSearchQuery.Trim();
         var source = _allLoadedCaptions.Where(c => (!HideFillers || !c.IsFiller) && (!HideExcludedSpeech || !c.IsExcluded));
+        if (TranscriptSpeakerFilter is { } speakerFilter)
+            source = source.Where(c => c.SpeakerId == speakerFilter.SpeakerId);
         if (q.Length > 0)
         {
             source = source.Where(c =>

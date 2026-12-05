@@ -16,7 +16,9 @@ public sealed record ExternalTrackJobRef(
     string? ExternalJobId,
     bool Completed,
     bool RemoteFileDeleted,
-    bool RemoteJobDeleted = false);
+    bool RemoteJobDeleted = false,
+    bool UploadPending = false,
+    bool CreationPending = false);
 
 public sealed record RecordedTrackMetadata(
     AudioChannelKind Channel,

@@ -10,7 +10,7 @@ namespace MeetingAssistant.Core.Providers;
 
 /// <summary>
 /// Real-time WebSocket adapter for Soniox stt-rt-v6 (two-way TR <-> EN translation,
-/// diarization, endpointing, keepalive, manual finalize, and automatic exponential-backoff reconnect).
+/// diarization, endpointing, keepalive and manual finalize). New sessions require explicit connection.
 /// </summary>
 public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
 {
@@ -22,13 +22,16 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
     private readonly ILogger<SonioxRealtimeV6Client> _logger;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
-    private ClientWebSocket? _socket;
+    private WebSocket? _socket;
+    private readonly Func<Uri, CancellationToken, Task<WebSocket>> _connectSocket;
     private CancellationTokenSource? _sessionCts;
     private Task? _receiveLoopTask;
     private Task? _keepAliveLoopTask;
     private RealtimeSessionOptions? _currentOptions;
     private DateTimeOffset _lastClientActivityUtc = DateTimeOffset.UtcNow;
     private volatile bool _isUserClosing;
+    private int _disposed;
+    private int _connected;
 
     public RealtimeConnectionState ConnectionState { get; private set; } = RealtimeConnectionState.Disconnected;
 
@@ -40,24 +43,45 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
         AppSettings settings,
         ISecretStore secretStore,
         ILogger<SonioxRealtimeV6Client> logger)
+        : this(settings, secretStore, logger, ConnectSocketAsync) { }
+
+    public SonioxRealtimeV6Client(AppSettings settings, ISecretStore secretStore,
+        ILogger<SonioxRealtimeV6Client> logger, Func<Uri, CancellationToken, Task<WebSocket>> connectSocket)
     {
         _settings = settings;
         _secretStore = secretStore;
         _logger = logger;
+        _connectSocket = connectSocket;
     }
 
     public async Task ConnectAsync(RealtimeSessionOptions options, CancellationToken ct = default)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (Interlocked.CompareExchange(ref _connected, 1, 0) != 0)
+            throw new InvalidOperationException(AppText.Get("Transcription.LiveAlreadyConnected"));
         _currentOptions = options;
         _isUserClosing = false;
         _sessionCts?.Cancel();
         _sessionCts?.Dispose();
         _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
-        await OpenAndConfigureSocketAsync(options, _sessionCts.Token).ConfigureAwait(false);
-
-        _receiveLoopTask = Task.Run(() => ReceiveLoopAsync(_sessionCts.Token), CancellationToken.None);
-        _keepAliveLoopTask = Task.Run(() => KeepAliveLoopAsync(_sessionCts.Token), CancellationToken.None);
+        try
+        {
+            await OpenAndConfigureSocketAsync(options, _sessionCts.Token).ConfigureAwait(false);
+            var sessionToken = _sessionCts.Token;
+            _receiveLoopTask = Task.Run(() => ReceiveLoopAsync(sessionToken), CancellationToken.None);
+            _keepAliveLoopTask = Task.Run(() => KeepAliveLoopAsync(sessionToken), CancellationToken.None);
+        }
+        catch
+        {
+            _socket?.Dispose();
+            _socket = null;
+            _sessionCts.Dispose();
+            _sessionCts = null;
+            Interlocked.Exchange(ref _connected, 0);
+            SetState(RealtimeConnectionState.Faulted);
+            throw;
+        }
     }
 
     public async Task SendAudioAsync(ReadOnlyMemory<byte> pcm16kMonoBytes, CancellationToken ct = default)
@@ -100,8 +124,6 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
                     // Empty binary message signals end-of-audio cleanly to Soniox.
                     await _socket.SendAsync(ReadOnlyMemory<byte>.Empty, WebSocketMessageType.Binary, true, ct)
                         .ConfigureAwait(false);
-                    await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Session ended", ct)
-                        .ConfigureAwait(false);
                 }
             }
             finally
@@ -114,6 +136,14 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
             _logger.LogDebug(ex, "Non-fatal error while closing Soniox WebSocket.");
         }
 
+        // Allow the server's final tokens to drain after end-of-audio. Never wait
+        // indefinitely, and never open another (potentially paid) connection.
+        if (_receiveLoopTask is not null && !ct.IsCancellationRequested)
+        {
+            try { await _receiveLoopTask.WaitAsync(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+            catch (OperationCanceledException) { }
+        }
         _sessionCts?.Cancel();
         if (_receiveLoopTask is not null)
         {
@@ -126,6 +156,9 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
 
         _socket?.Dispose();
         _socket = null;
+        _sessionCts?.Dispose();
+        _sessionCts = null;
+        Interlocked.Exchange(ref _connected, 0);
         SetState(RealtimeConnectionState.Disconnected);
     }
 
@@ -138,10 +171,10 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
         SetState(RealtimeConnectionState.Connecting);
 
         _socket?.Dispose();
-        _socket = new ClientWebSocket();
-        _socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
-
-        await _socket.ConnectAsync(new Uri(_settings.SonioxRealtimeEndpoint), ct).ConfigureAwait(false);
+        if (!Uri.TryCreate(_settings.SonioxRealtimeEndpoint, UriKind.Absolute, out var endpoint) ||
+            endpoint.Scheme != "wss" || !string.IsNullOrEmpty(endpoint.UserInfo))
+            throw new InvalidOperationException(AppText.Get("Transcription.InvalidConfiguration"));
+        _socket = await _connectSocket(endpoint, ct).ConfigureAwait(false);
 
         var configJson = BuildConfigPayload(apiKey, options);
         var configBytes = Encoding.UTF8.GetBytes(configJson);
@@ -159,6 +192,18 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
         }
 
         SetState(RealtimeConnectionState.Connected);
+    }
+
+    private static async Task<WebSocket> ConnectSocketAsync(Uri endpoint, CancellationToken ct)
+    {
+        var socket = new ClientWebSocket();
+        socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+        try
+        {
+            await socket.ConnectAsync(endpoint, ct).ConfigureAwait(false);
+            return socket;
+        }
+        catch { socket.Dispose(); throw; }
     }
 
     private async Task SendControlJsonAsync(string json, CancellationToken ct)
@@ -198,31 +243,25 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
         {
             // Normal shutdown
         }
+        catch (WebSocketException)
+        {
+            SetState(RealtimeConnectionState.Faulted);
+            ErrorOccurred?.Invoke(this, AppText.Get("Transcription.LiveInterrupted"));
+            _sessionCts?.Cancel();
+        }
     }
 
     private async Task ReceiveLoopAsync(CancellationToken ct)
     {
         var buffer = new byte[16 * 1024];
         using var ms = new MemoryStream();
-        int reconnectAttempt = 0;
-
-        while (!ct.IsCancellationRequested && !_isUserClosing)
+        while (!ct.IsCancellationRequested)
         {
             try
             {
                 if (_socket is null || _socket.State != WebSocketState.Open)
                 {
-                    if (_currentOptions is null)
-                        break;
-
-                    reconnectAttempt++;
-                    var delaySec = Math.Min(30, (int)Math.Pow(2, Math.Min(5, reconnectAttempt - 1)));
-                    SetState(RealtimeConnectionState.Reconnecting);
-                    _logger.LogWarning("Soniox WS reconnecting (attempt {Attempt}) in {Delay}s...", reconnectAttempt, delaySec);
-                    await Task.Delay(TimeSpan.FromSeconds(delaySec), ct).ConfigureAwait(false);
-                    await OpenAndConfigureSocketAsync(_currentOptions, ct).ConfigureAwait(false);
-                    reconnectAttempt = 0;
-                    continue;
+                    break;
                 }
 
                 ms.SetLength(0);
@@ -241,9 +280,9 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
                     if (_isUserClosing)
                         break;
 
-                    _socket.Dispose();
-                    _socket = null;
-                    continue;
+                    SetState(RealtimeConnectionState.Faulted);
+                    ErrorOccurred?.Invoke(this, AppText.Get("Transcription.LiveInterrupted"));
+                    break;
                 }
 
                 if (result.MessageType == WebSocketMessageType.Text && ms.Length > 0)
@@ -255,11 +294,13 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
                     if (!string.IsNullOrEmpty(error))
                     {
                         ErrorOccurred?.Invoke(this, error);
-                        _logger.LogError("Soniox realtime error: {Error}", error);
+                        SetState(RealtimeConnectionState.Faulted);
+                        break;
                     }
                     else if (batch is not null && (batch.Tokens.Count > 0 || batch.Finished))
                     {
                         TokenBatchReceived?.Invoke(this, batch);
+                        if (batch.Finished) break;
                     }
                 }
             }
@@ -272,12 +313,13 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
                 if (_isUserClosing || ct.IsCancellationRequested)
                     break;
 
-                _logger.LogError(ex, "Soniox WebSocket receive error; will attempt reconnect.");
-                ErrorOccurred?.Invoke(this, ex.Message);
-                _socket?.Dispose();
-                _socket = null;
+                _logger.LogWarning("Soniox WebSocket interrupted ({FailureType}); explicit restart required.", ex.GetType().Name);
+                SetState(RealtimeConnectionState.Faulted);
+                ErrorOccurred?.Invoke(this, AppText.Get("Transcription.LiveInterrupted"));
+                break;
             }
         }
+        _sessionCts?.Cancel();
     }
 
     public static string BuildConfigPayload(string apiKey, RealtimeSessionOptions options)
@@ -377,7 +419,7 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
             !string.IsNullOrWhiteSpace(errProp.GetString()))
         {
             var code = root.TryGetProperty("error_code", out var codeProp) ? codeProp.ToString() : "unknown";
-            return (null, AppText.Format("SonioxError", code, errProp.GetString()));
+            return (null, AppText.Get("Transcription.LiveInterrupted"));
         }
 
         bool finished = root.TryGetProperty("finished", out var finProp) && finProp.ValueKind == JsonValueKind.True;
@@ -410,11 +452,11 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
                     ? sProp.ToString()
                     : null;
 
-                long? startMs = item.TryGetProperty("start_ms", out var stProp) && stProp.TryGetInt64(out var stVal)
+                long? startMs = item.TryGetProperty("start_ms", out var stProp) && stProp.ValueKind == JsonValueKind.Number && stProp.TryGetInt64(out var stVal)
                     ? stVal
                     : null;
 
-                long? endMs = item.TryGetProperty("end_ms", out var enProp) && enProp.TryGetInt64(out var enVal)
+                long? endMs = item.TryGetProperty("end_ms", out var enProp) && enProp.ValueKind == JsonValueKind.Number && enProp.TryGetInt64(out var enVal)
                     ? enVal
                     : null;
 
@@ -443,6 +485,7 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         await DisconnectAsync().ConfigureAwait(false);
         _sendLock.Dispose();
         _sessionCts?.Dispose();

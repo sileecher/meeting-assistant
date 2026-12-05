@@ -34,6 +34,8 @@ transcripts/
 *.flac
 
 # Temporary files and build/test outputs
+/.worktrees/
+/.tmp/
 *.tmp
 *.temp
 *.log

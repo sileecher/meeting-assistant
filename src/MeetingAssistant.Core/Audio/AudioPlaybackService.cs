@@ -14,21 +14,29 @@ public sealed class AudioPlaybackService : IDisposable
     private readonly object _lock = new();
     private WaveStream? _reader;
     private FileStream? _rawPcmStream;
-    private WasapiOut? _output;
+    private IWavePlayer? _output;
+    private readonly Func<IWavePlayer> _outputFactory;
+    private bool _disposed;
     private CancellationTokenSource? _pollCts;
     private long? _stopAtMs;
     private string? _loadedPath;
 
-    public bool IsPlaying => _output?.PlaybackState == PlaybackState.Playing;
-    public long TotalDurationMs => _reader is null ? 0 : (long)_reader.TotalTime.TotalMilliseconds;
-    public long CurrentPositionMs => _reader is null ? 0 : (long)_reader.CurrentTime.TotalMilliseconds;
+    public bool IsPlaying { get { lock (_lock) return _output?.PlaybackState == PlaybackState.Playing; } }
+    public long TotalDurationMs { get { lock (_lock) return _reader is null ? 0 : (long)_reader.TotalTime.TotalMilliseconds; } }
+    public long CurrentPositionMs { get { lock (_lock) return _reader is null ? 0 : (long)_reader.CurrentTime.TotalMilliseconds; } }
 
     public event EventHandler<PlaybackPositionEvent>? PositionUpdated;
+
+    public AudioPlaybackService() : this(() => new WasapiOut()) { }
+
+    /// <summary>Allows isolated output-device tests without opening physical audio hardware.</summary>
+    public AudioPlaybackService(Func<IWavePlayer> outputFactory) => _outputFactory = outputFactory;
 
     public void Load(string audioPath)
     {
         lock (_lock)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (string.Equals(_loadedPath, audioPath, StringComparison.OrdinalIgnoreCase) && _reader is not null)
                 return;
 
@@ -36,6 +44,9 @@ public sealed class AudioPlaybackService : IDisposable
 
             if (!File.Exists(audioPath))
                 throw new FileNotFoundException(AppText.Get("Message007"), audioPath);
+
+            if (Path.GetExtension(audioPath).ToLowerInvariant() is not (".pcm" or ".wav" or ".m4a" or ".mp3" or ".mp4"))
+                throw new NotSupportedException(AppText.Get("Recording.Unsupported"));
 
             try
             {
@@ -61,7 +72,7 @@ public sealed class AudioPlaybackService : IDisposable
                     _reader = new MediaFoundationReader(audioPath);
                 }
 
-                _output = new WasapiOut();
+                _output = _outputFactory();
                 _output.Init(_reader);
                 _output.PlaybackStopped += OnPlaybackStopped;
                 _loadedPath = audioPath;
@@ -82,7 +93,6 @@ public sealed class AudioPlaybackService : IDisposable
         {
             if (_output is null || _reader is null)
                 return;
-            _stopAtMs = null;
             _output.Play();
             StartPositionPollingLocked();
         }
@@ -111,9 +121,15 @@ public sealed class AudioPlaybackService : IDisposable
             if (_output is null || _reader is null)
                 return;
 
-            long clamped = Math.Clamp(startMs, 0, Math.Max(0, TotalDurationMs - 100));
+            long clamped = Math.Clamp(startMs, 0, Math.Max(0, TotalDurationMs));
             _reader.CurrentTime = TimeSpan.FromMilliseconds(clamped);
-            _stopAtMs = endMs;
+            _stopAtMs = endMs.HasValue ? Math.Clamp(endMs.Value, clamped, TotalDurationMs) : null;
+            if (clamped == TotalDurationMs || _stopAtMs == clamped)
+            {
+                _output.Pause();
+                StopPositionPollingLocked();
+                return;
+            }
             _output.Play();
             StartPositionPollingLocked();
         }
@@ -127,6 +143,7 @@ public sealed class AudioPlaybackService : IDisposable
                 return;
 
             long clamped = Math.Clamp(positionMs, 0, Math.Max(0, TotalDurationMs));
+            _stopAtMs = null;
             _reader.CurrentTime = TimeSpan.FromMilliseconds(clamped);
         }
         PositionUpdated?.Invoke(this, new PlaybackPositionEvent(CurrentPositionMs, TotalDurationMs, IsPlaying));
@@ -165,6 +182,7 @@ public sealed class AudioPlaybackService : IDisposable
 
                     lock (_lock)
                     {
+                        if (token.IsCancellationRequested) break;
                         pos = CurrentPositionMs;
                         total = TotalDurationMs;
                         playing = IsPlaying;
@@ -197,7 +215,9 @@ public sealed class AudioPlaybackService : IDisposable
     {
         lock (_lock)
         {
+            if (!ReferenceEquals(sender, _output)) return;
             StopPositionPollingLocked();
+            _stopAtMs = null;
         }
         PositionUpdated?.Invoke(this, new PlaybackPositionEvent(CurrentPositionMs, TotalDurationMs, false));
     }
@@ -224,6 +244,8 @@ public sealed class AudioPlaybackService : IDisposable
     {
         lock (_lock)
         {
+            if (_disposed) return;
+            _disposed = true;
             StopAndUnloadInternal();
         }
     }

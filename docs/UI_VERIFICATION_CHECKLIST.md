@@ -1,5 +1,12 @@
 # UI verification checklist
 
+> Current verification (Sprint 3, 5 December 2026): Sprint 2 and Sprint 4A are
+> integrated on `speakers` at starting commit `8c2237d`. Release build/publish pass;
+> 187 Windows and 98 portable tests pass with zero failures/skips. Catalogs have
+> 373 matching keys. Hardware/live-provider acceptance and actual Docker execution
+> remain open. Earlier milestone counts are historical. See the
+> [Sprint 3 implementation report](SPRINT_3_IMPLEMENTATION_REPORT.md).
+
 Evidence date: 5 December 2026. A checked automated item is not a claim of
 real-device or live-provider testing.
 
@@ -112,3 +119,25 @@ Actual foreground interaction remains pending a separately suitable test session
 - [x] Final review regression: microphone-only capture ignores a retained unavailable
   application selection and does not interrupt at the process-watch interval.
   This uses an injected microphone double, not physical device acceptance.
+
+## Sprint 3 transcript, speakers and playback
+
+- [x] ID-based speaker filter, clear filter, search and filler/exclusion controls are local.
+- [x] Expanded offscreen presentation test checks filtering and source-text preservation.
+- [x] Transcript clicks request the segment's bounded start/end interval.
+- [x] Transactional merge rejects self/missing/cross-meeting/filtered targets.
+- [x] Repository cancellation leaves relationships untouched; merge retains evidence IDs.
+- [x] Rename/exclude/restore/merge reload and report fingerprint changes are tested.
+- [x] Injected-output playback tests exercise seek clamps, pause/resume/stop,
+  completion, rapid commands, meeting-file switching and failed initialization cleanup.
+- [x] 39 current offscreen fixture PNGs, including bilingual dialogs, in
+  `artifacts/sprint-3/ui/`; no mouse/keyboard/focus automation was used.
+- [ ] Real microphone/application/dual recording and actual timestamp/channel alignment.
+- [ ] Audible play/pause/resume/stop/seek, bounded speaker sample and device loss.
+- [ ] Actual merge confirmation Cancel/Confirm and persistent restart.
+- [ ] Authorized paid TR/EN/mixed Soniox batch and optional live/translation/overlay.
+- [ ] Authorized explicit OpenAI evaluation and semantic review; report remains a draft.
+- [ ] Actual keyboard/screen reader/OS DPI and clean-machine distribution acceptance.
+
+Use the reproducible manual acceptance checklist in the Sprint 3 report; these
+unchecked operations were not performed on the user's active desktop.

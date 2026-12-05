@@ -360,4 +360,16 @@
   "Recording.TargetUnavailable": "Seçili uygulama kullanılamıyor. Kayıttan önce çalışan bir uygulama seçin.",
   "Recording.DiskFull": "Sesi kaydetmek için disk alanı yetersiz. Yer açıp yeniden deneyin; mevcut ses korunur.",
   "Recording.FileCreationFailed": "Ses dosyası oluşturulamadı. Depolama izinlerini ve boş disk alanını kontrol edin."
+  ,"Transcription.AmbiguousSubmission": "Yükleme veya transkripsiyon isteği Soniox'a ulaşmış olabilir. Yinelenen kullanımı önlemek için otomatik yeniden gönderim engellendi. Yeniden denemeden önce kayıtlı kanalı sağlayıcıdaki işlemle eşleştirin.",
+  "Transcription.InvalidConfiguration": "Soniox uç nokta yapılandırması geçersiz. Güvenli bir HTTPS veya WSS uç noktası kullanın.",
+  "Transcription.Authentication": "Soniox kimlik doğrulaması başarısız. Yeniden denemeden önce API anahtarını ve proje erişimini kontrol edin.",
+  "Transcription.RateLimited": "Soniox istek sınırına ulaşıldı. Bir süre bekleyip yeniden deneyin; kayıtlı işler tekrar kullanılacak.",
+  "Transcription.InvalidRequest": "Soniox sesi veya isteği reddetti. Ses biçimini, model erişimini ve istek yapılandırmasını kontrol edin.",
+  "Transcription.ServiceFailure": "Soniox isteği tamamlayamadı. Yerel ses ve kayıtlı işlem noktaları korundu.",
+  "Transcription.JobFailed": "Soniox transkripsiyon işinin başarısız olduğunu bildirdi. Yerel ses inceleme için korundu.",
+  "Transcription.LiveInterrupted": "Canlı transkripsiyon durdu. Bağlantı otomatik olarak yeniden kurulmayacak. Kayıtlı altyazılar ve yerel ses korunur; yeni bir canlı oturum başlatmadan önce kaydı inceleyin.",
+  "Transcription.LiveAlreadyConnected": "Bir canlı transkripsiyon oturumu zaten var. Yeni oturum başlatmadan önce mevcut oturumu durdurun.",
+  "UiTranscriptSpeakerFilter": "Konuşmacıya göre filtrele",
+  "UiAllTranscriptSpeakers": "Tüm konuşmacılar",
+  "Transcription.Cancelled": "İşlem iptal edildi. Yerel ses, tamamlanmış transkriptler ve işlem noktaları korundu. Yeniden denemeden önce kayıtlı durumu inceleyin."
 }

@@ -1,5 +1,12 @@
 # Current State Audit
 
+> Current verification (Sprint 3, 5 December 2026): Sprint 2 and Sprint 4A are
+> integrated on `speakers` at starting commit `8c2237d`. Release build/publish pass;
+> 187 Windows and 98 portable tests pass with zero failures/skips. Catalogs have
+> 373 matching keys. Hardware/live-provider acceptance and actual Docker execution
+> remain open. Earlier milestone counts are historical. See the
+> [Sprint 3 implementation report](SPRINT_3_IMPLEMENTATION_REPORT.md).
+
 Baseline audit date: 5 December 2026. The Sprint 2 addendum below is the current
 implementation update; the earlier documentation-only scope/results are historical.
 
@@ -373,3 +380,32 @@ setup application target. The new synthetic process-watch regression passes;
 current native count is 58, portable remains 20. Final review/publication details,
 branch discrepancy, security scope and future Sprint 4A overlap are recorded in
 SPRINT_2_IMPLEMENTATION_REPORT.md. Hardware acceptance remains pending.
+
+## Sprint 3 current-state audit
+
+Starting branch `speakers`, HEAD `8c2237d97e5cf39b1f2b15d50dd4405f6c33c84278ccbf25814768efb5c790f6`.
+Initial local changes were only workspace-policy `.gitignore`/`.dockerignore`
+edits and new `AGENTS.md`; all were preserved. `git merge-base --is-ancestor`
+returned 0 for both `4128869` and `38cbf86`. No repeated merge was necessary.
+Remote `ls-remote --heads origin` advertised only main at HEAD; cached feature
+remote references were not taken as evidence of currently advertised branches.
+Three external worktree registrations point to missing directories; registrations
+and branches were left untouched. Sprint 5A points to common checkpoint `d82b511`,
+with no separate Sprint 5A report or completed changes found.
+
+Baseline: 148 Windows + 88 portable passing tests. Current: 187 + 98, zero
+failures/skips, SDK 10.0.404. Build has zero warnings/errors; locked portable restore
+and tests and framework-dependent Release publish pass. Thirty-nine offscreen
+fixture PNGs are in `artifacts/sprint-3/ui/`; they are not hardware/UI interaction
+acceptance. Localization is 373 matching nonempty keys per language. Original
+branding and embedded seven-frame icon regressions pass. Docker engine pipe is
+absent; Compose config passes. All actual provider API request counts are zero.
+
+Current risks: ambiguous non-idempotent submissions require provider reconciliation
+before local checkpoint repair; there is no automatic reconciliation UI. Untimed
+live tokens have no reliable duplicate identity and are preserved. No new live
+stream is created automatically after interruption. Optional text editing remains
+deferred. Real recording, audible output, provider quality/model-account access,
+manual merge dialog and clean-machine distribution remain unverified.
+Historical automatic-analysis and unlimited live-reconnect descriptions above are
+superseded. Explicit analysis and local-only recovery safeguards remain enforced.

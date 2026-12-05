@@ -646,7 +646,7 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
     public async Task MergeSpeakerAsync(string sourceSpeakerId, string targetSpeakerId, CancellationToken ct = default)
     {
         if (sourceSpeakerId == targetSpeakerId)
-            return;
+            throw new InvalidOperationException(AppText.Get("Message030"));
 
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);

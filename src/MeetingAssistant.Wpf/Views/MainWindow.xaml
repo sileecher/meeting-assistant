@@ -438,6 +438,10 @@
                                     <StackPanel>
                                         <TextBlock Text="{DynamicResource UiTranskriptteAra}"/>
                                         <TextBox Text="{Binding TranscriptSearchQuery, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{DynamicResource UiTranskriptteAra}"/>
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Content="{DynamicResource UiAllTranscriptSpeakers}" Command="{Binding ClearTranscriptSpeakerFilterCommand}"/>
+                                            <ComboBox ItemsSource="{Binding TranscriptSpeakers}" SelectedItem="{Binding TranscriptSpeakerFilter}" DisplayMemberPath="DisplayName" AutomationProperties.Name="{DynamicResource UiTranscriptSpeakerFilter}"/>
+                                        </DockPanel>
                                         <WrapPanel>
                                             <CheckBox Content="{DynamicResource UiDolguSozleriGizle}" IsChecked="{Binding HideFillers}"/>
                                             <CheckBox Content="{DynamicResource UiRaporDsKonusmalarGizle}" IsChecked="{Binding HideExcludedSpeech}"/>

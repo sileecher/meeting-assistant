@@ -1,5 +1,12 @@
 # Meeting Assistant Development Roadmap
 
+> Current verification (Sprint 3, 5 December 2026): Sprint 2 and Sprint 4A are
+> integrated on `speakers` at starting commit `8c2237d`. Release build/publish pass;
+> 187 Windows and 98 portable tests pass with zero failures/skips. Catalogs have
+> 373 matching keys. Hardware/live-provider acceptance and actual Docker execution
+> remain open. Earlier milestone counts are historical. See the
+> [Sprint 3 implementation report](docs/SPRINT_3_IMPLEMENTATION_REPORT.md).
+
 Revision: 5 December 2026. Start from the existing native desktop application and
 reuse its services, views, database and tests. This is a remaining-work and
 verification roadmap, not a new application plan. Normative IDs are in
@@ -100,7 +107,7 @@ speaker identity are not promised MVP deliverables.
 | Field | Plan and acceptance boundary |
 |---|---|
 | Objective | Verify the existing Soniox final-transcript path and grounded speaker review. |
-| Current implementation status | Batch/live adapters, track checkpointing, final-source selection, post-processing, transcript UI, playback, rename/merge/exclude/restore exist. Controlled provider and repository tests pass; live Soniox and audible output are not verified. |
+| Current implementation status | Sprint 3 stabilization is implemented: durable submission intent, cached-track reuse, deterministic processing, speaker filter/merge validation, live final retention and injected-output playback tests. Live Soniox and audible output remain unverified. |
 | Reuse | IAsyncSttProvider/SonioxAsyncV6Provider, IRealtimeTranslationProvider/SonioxRealtimeV6Client, JobOrchestrator, TranscriptPostProcessor, AudioPlaybackService and speaker commands. |
 | Remaining implementation tasks | Mandatory: M06/M08/M09/M11; verify real Soniox authentication and configured model, consented TR/EN/mixed speech, timestamps/labels, interruption/rate limits, durable retry/cleanup, audible seek/sample channels, merge cancel/confirm and invalid targets. Optional: M10 text corrections, M16 overlay/live reconnect, glossary and hybrid-room quality checks after MVP path. |
 | Related FR identifiers | FR-013, FR-023-FR-038, FR-054, FR-064, FR-066, FR-067. |
@@ -117,7 +124,7 @@ speaker identity are not promised MVP deliverables.
 | Field | Plan and acceptance boundary |
 |---|---|
 | Objective | Make the existing OpenAI report path bounded, measurable, cached and grounded. |
-| Current implementation status | One bilingual structured request, input filtering, quote validation, model/input reuse and pending-job guards exist. Token budgets/counting, returned usage/cost persistence and oversized-input handling are absent; prompt/schema cache identity is partial. |
+| Current implementation status | Integrated Sprint 4A provides compact preparation, strict validation, conservative token estimates/budgets, output cap, oversized-input rejection and per-request returned usage. Persistent policy/cache identity, usage storage and deployment settings remain Sprint 4B work. |
 | Reuse | IReportProvider/OpenAiGpt54MiniProvider, ReportGenerationRequest, BilingualMeetingReport, ReportValidator, saved report versions and JobOrchestrator. |
 | Remaining implementation tasks | Mandatory: M12/M19/M20; add configurable preflight/input/output limits; verify model-supported output parameter; persist returned usage; version prompt/schema/preprocessing in cache identity and stale policy; test concurrent/zero-call UI paths; preserve Sprint 2 explicit-analysis and local-only recovery safeguards; verify HTTP errors and one-request normal reports. Add bounded oversize policy, not ordinary-input chunking. |
 | Related FR identifiers | FR-039-FR-051, FR-069. |
@@ -151,7 +158,7 @@ speaker identity are not promised MVP deliverables.
 | Field | Plan and acceptance boundary |
 |---|---|
 | Objective | Demonstrate and package the complete reliable desktop MVP. |
-| Current implementation status | The original 19 tests remain; current solution runs 32 Windows plus 10 portable cases and the source launcher exists. No complete real-device/live-service demo, benchmark or clean-machine published artifact has been verified. |
+| Current implementation status | The original 19 tests remain; current solution runs 187 Windows plus 98 portable cases and the source launcher exists. No complete real-device/live-service demo, benchmark or clean-machine published artifact has been verified. |
 | Reuse | Entire existing application, stored report/export paths, regression suite, UI fixtures, traceability and manual checklist. |
 | Remaining implementation tasks | Mandatory: run complete consented record and import workflows, real Soniox and OpenAI, usage/cost measurement, persistence/restart/error recovery, exports, actual window/scaling/accessibility review; execute M18/M21; validate Windows publish/launcher/runtime prerequisites; prepare user guide and academic demonstration. Freeze optional scope if release evidence is at risk. |
 | Related FR identifiers | All MUST requirements among FR-001-FR-063 and FR-070-FR-079; retained optional FR-064-FR-069 documented separately; FR-031 remains SHOULD. |
@@ -189,7 +196,29 @@ request is allowed after transcription or recovery. Soniox batch remains automat
 on validated stop/import with configured access and visible disclosure. Recovery
 is local-only; explicit retry preserves cached results. Native/portable fixtures
 and Release publish verify implementation, not hardware or live service quality.
-Conditional GO for Sprint 3 implementation only; no unconditional verified GO until
+The historical Sprint 2 gate permitted Sprint 3 implementation only; no unconditional verified GO until
 microphone/application/dual capture, real stop/close/restart, meters/timing, codec
 matrix and audible playback pass. Docker execution remains pending without a
-separate corrective sprint. No Sprint 3 implementation was undertaken here.
+separate corrective sprint. Sprint 3 implementation and its current acceptance gate are recorded below.
+
+## Sprint 3 delivery gate (current)
+
+Sprint 3 implementation is delivered within automated scope: reliable checkpoint
+reuse, conservative ambiguity blocking, native transcript speaker filtering,
+speaker persistence/merge validation, live final-event retention and bounded
+playback tests. Reused Sprint 2 capture/authorization and Sprint 4A adapter
+preparation/budget/validation infrastructure pass the integrated regression suite.
+Release publish is under `artifacts/sprint-3/publish/`; no commit or push occurred.
+
+CONDITIONAL GO for subsequent integration review and Sprint 4B planning only.
+Do not start Sprint 4B without user authorization. Hardware and authorized live
+Soniox/OpenAI acceptance remain open; production release is NO-GO. Docker CLI
+cannot reach the existing Linux engine; Compose configuration and locked native
+portable workflow pass. Sprint 5A branch `d82b511` has no separate completed
+implementation to integrate. Do not recreate or prune missing external worktrees.
+
+The integrated Sprint 4A provider already implements compact preparation, strict
+local validation, input/output guardrails and returned usage extraction. Remaining
+Sprint 4B scope is persistent complete cache identity/usage and deployment settings,
+with verified model capacities and authorized evaluation. Earlier roadmap statements
+that all token controls are absent are superseded; no such work is started here.

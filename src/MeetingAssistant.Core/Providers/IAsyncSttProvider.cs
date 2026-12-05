@@ -36,6 +36,9 @@ public interface IAsyncSttProvider
 {
     string ProviderName { get; }
 
+    /// <summary>Local-only validation before recording non-idempotent request intent.</summary>
+    void ValidateConfiguration() { }
+
     Task<string> UploadAudioAsync(string localAudioPath, CancellationToken ct = default);
     Task<string> StartTranscriptionJobAsync(string externalFileId, AsyncSttOptions options, CancellationToken ct = default);
     Task<AsyncSttJobState> GetJobStatusAsync(string externalJobId, CancellationToken ct = default);
