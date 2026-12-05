@@ -3,11 +3,15 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <UseWPF>true</UseWPF>
+    <ApplicationIcon>Assets\Branding\app.ico</ApplicationIcon>
     <RootNamespace>MeetingAssistant.Wpf</RootNamespace>
     <AssemblyName>MeetingAssistant.Wpf</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>
+    <Resource Include="Assets\Branding\app.ico" />
+    <Resource Include="Assets\Branding\*.png" />
+    <Content Include="Assets\Branding\*.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="..\MeetingAssistant.Core\MeetingAssistant.Core.csproj" />
   </ItemGroup>
 

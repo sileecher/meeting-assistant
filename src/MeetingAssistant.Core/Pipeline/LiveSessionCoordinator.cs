@@ -114,8 +114,9 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
         _streams[channel] = client;
 
         client.TokenBatchReceived += OnTokenBatchReceived;
-        client.ConnectionStateChanged += (_, st) => StatusMessage?.Invoke(this, $"{channel} WS: {st}");
-        client.ErrorOccurred += (_, err) => StatusMessage?.Invoke(this, $"{channel} WS hata: {err}");
+        client.ConnectionStateChanged += (_, st) => StatusMessage?.Invoke(this,
+            AppText.Format("LiveConnectionState", AppText.Channel(channel), AppText.Get("Connection" + st)));
+        client.ErrorOccurred += (_, err) => StatusMessage?.Invoke(this, AppText.Format("LiveConnectionError", AppText.Channel(channel), err));
 
         var opts = new RealtimeSessionOptions
         {
@@ -304,7 +305,7 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
             return _settings.LocalUserDisplayName;
 
         var label = string.IsNullOrWhiteSpace(rawSpeaker) ? "1" : rawSpeaker;
-        return channel == AudioChannelKind.RemoteLoopback ? $"Katılımcı {label}" : $"Konuşmacı {label}";
+        return channel == AudioChannelKind.RemoteLoopback ? AppText.FormatFor("tr-TR", "Message053", (label)) : AppText.FormatFor("tr-TR", "Message054", (label));
     }
 
     public async Task StopAsync()

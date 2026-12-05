@@ -1,44 +1,408 @@
-﻿# Meeting Assistant temel mimarisi
+# Meeting Assistant Architecture
 
-Windows masaüstü uygulaması, toplantı kaydından konuşmacı etiketli bir transkript ve Türkçe ile İngilizce bir rapor taslağı üretir. Çalışma zamanı .NET 10 LTS ve WPF, yerel veri deposu SQLite WAL'dır.
+Revision: 5 December 2026. This describes the current repository. Explicitly
+**planned** sections are future work. Acceptance status/evidence live in
+[requirements](../MEETING_ASSISTANT_REQUIREMENTS.md), [traceability](REQUIREMENTS_TRACEABILITY_MATRIX.md)
+and [audit](CURRENT_STATE_AUDIT.md).
 
-## Kayıttan rapora
+## Solution and runtime
+
+Meeting Assistant is one native Windows desktop application: C#, .NET 10
+(`net10.0-windows`), WPF/XAML, MVVM, SQLite WAL and existing audio/provider services.
+There is no web server, browser frontend or parallel data store.
+
+```text
+MeetingAssistant.sln
+Directory.Build.props                  shared .NET 10 target/compiler options
+src/
+  MeetingAssistant.Wpf/
+    App.xaml(.cs)                      resources, culture, mutex, DI, startup/exit
+    Resources/                         eight style dictionaries plus native branding; locale service
+    Views/                             main window, settings, floating captions
+    ViewModels/                        MainViewModel and presentation partial
+    Presentation/                      display/visibility conversion
+  MeetingAssistant.Core/
+    Audio/                             capture, PCM, encoding, playback, activity gate
+    Config/                            AppSettings, ISecretStore, Windows DPAPI
+    Data/                              IMeetingRepository, SQLite implementation
+    Models/                            meetings, speakers, segments, bilingual reports
+    Providers/                         Soniox batch/live and OpenAI report adapter
+    Pipeline/                          live sessions, jobs, post-processing, validation
+    Export/                            stored-result Markdown/JSON serialization
+    ServiceCollectionExtensions.cs     existing service registrations
+  MeetingAssistant.Tests/              native core/pipeline/STA/branding tests
+  MeetingAssistant.Portable.Tests/     net10.0 source-linked portable tests only
+docs/                                 audit, traceability, UI guidance and fixtures
+```
+
+## 1. High-level architecture - current
 
 ```mermaid
 flowchart LR
-    Capture["Mikrofon ve uygulama sesi"] --> PCM["Yerel PCM ve kanal bilgisi"]
-    Import["Ses dosyası"] --> Audio["STT için ses kopyası"]
-    PCM --> Audio
-    Audio --> STT["Soniox async STT"]
-    STT --> SQLite["Kanal sonuçları ve nihai transkript"]
-    SQLite --> Review["Örnek dinleme ve konuşmacı incelemesi"]
-    Review --> Report["Türkçe ve İngilizce rapor taslağı"]
-    SQLite --> Export["Tam transkript"]
-    Report --> Export
+    User[Windows user] --> WPF[WPF views and resources]
+    WPF --> VM[Singleton MainViewModel and commands]
+    VM --> Capture[WASAPI and process capture]
+    VM --> Import[Media Foundation import]
+    VM --> Playback[NAudio WASAPI playback]
+    Capture --> Audio[Local PCM and metadata]
+    Import --> Audio
+    VM --> Jobs[JobOrchestrator]
+    Audio --> Jobs
+    Jobs --> Soniox[Soniox batch adapter]
+    Soniox --> Post[TranscriptPostProcessor]
+    Post --> Repo[SQLite repository]
+    Repo --> Jobs
+    Jobs --> OpenAI[OpenAI report adapter]
+    OpenAI --> Validator[ReportValidator]
+    Validator --> Repo
+    Repo --> VM
+    VM --> Export[Stored Markdown JSON and existing WAV export]
+    Capture -. optional .-> Live[Soniox live coordinator]
+    Live --> Repo
+    Live --> VM
+    Secrets[DPAPI CurrentUser secrets] --> Soniox
+    Secrets --> OpenAI
+    Secrets --> Live
 ```
 
-- Çevrimiçi bir toplantıda Process Loopback uygulama sesini, WASAPI mikrofonu ayrı dosyalara kaydeder. Uzak katılımcıların kendi aralarında üst üste konuşmaları tek bir kanala gelir. Tarayıcıda hedef süreç ağacındaki diğer sekmeler de duyulabilir. Yerel odada birden fazla kişi varsa hibrit oda seçeneği yerel kanalda da konuşmacı ayrımı açar.
-- PCM ve kanal bilgisi kayıt başında oluşturulur. Her kanal, oturum başlangıcına göre ilk sesi ve kesintileri zaman çizelgesinde tutar. Process Loopback paket zamanını, mikrofon NAudio geri çağrısının zamanını kullanır. Uzun kayıtlarda fiziksel cihaz saatlerinin kayması için gerçek cihaz testi gerekir.
-- Kayıt kesilirse bir sonraki açılış, diske ulaşmış tam PCM örneklerini kurtarabilir. Disk tamponunda kalmış ses kaybolabilir. Kodlanan M4A ancak kodlama tamamlanınca nihai dosya adına taşınır.
-- Soniox ve OpenAI ayrı aşamalardır. Soniox anahtarı transkript için yeterlidir. Rapor hatası transkripti korur. STT işleri ve dönen tokenlar ayrı kanallar için SQLite'a kaydedilir. Uzak iş ve ses dosyası, sonuç yerelde saklandıktan sonra silinir. Geçici silme hataları sonraki denemeye bırakılır.
-- Otomatik rapor ayarı kapatıldığında akış transkriptte bekler. Kullanıcı arka plan seslerini işaretledikten sonra **Analiz / Rapor** düğmesiyle taslağı oluşturabilir.
-- Dosya içe aktarma ve canlı kayıt, ayarlanan toplantı süresi sınırını kullanır. Canlı altyazı yeni kurulumda isteğe bağlıdır. Canlı altyazı ve sonradan üretilen STT satırları ayrı saklanır. Nihai kaynak seçildiğinde ekran, dışa aktarma ve AI girdisi yalnızca o transkripti kullanır.
+Soniox receives submitted audio; OpenAI receives included speaker-labeled text
+and meeting context. The database and recorded source audio stay local. This
+flow does not claim offline-only processing or an externally guaranteed retention
+policy. Microsoft DI registers the existing services; WPF references Core, and
+Core does not reference WPF. No additional runtime/service is required.
 
-## Arka plan sesi ve konuşmacı incelemesi
+## Presentation, MVVM and lifecycle
 
-- Arka plan uğultusunda önce yakın mikrofon, kulaklık ve ayrı uygulama kanalı kullanılır. İsteğe bağlı 80 Hz high-pass filtresi yalnızca STT kopyasına uygulanır. Canlı Silero VAD seçeneği sessizlik göndermeyi azaltır. Konuşan bir arka plan kişisi ile kısa bir itirazı VAD ayırt edemez.
-- Konuşma olarak çözülen satır zaman damgasıyla tutulur. Kısa konuşmacı ve belirsiz etiket otomatik olarak incelemeye işaretlenir. Kısa onaylar ve itirazlar rapora dahil edilmeye devam eder. Dolgular ve kullanıcının rapor dışında bıraktığı kişi veya satırlar görünümde gizlenebilir. Markdown ve JSON transkriptleri bu satırları saklar.
-- Konuşmacı paneli aynı toplantıdan bir örnek dinletir. Kullanıcı adı doğrulayabilir, ayrı çıkan iki etiketi seçtiği hedefte birleştirebilir veya bir sesi rapor dışında bırakabilir.
-- İsteğe bağlı kimlik tanıma sonraki bir özellik olabilir. Önce konuşmacı bölümleri bulunur, ardından açıkça verilen referans klipleriyle eşleşme önerilir. Karışık veya düşük güvenli sonuçlar belirsiz kalır. Şu anki temel sürüm, referans olarak toplantının kendi ses örneğini ve elle doğrulamayı kullanır.
+App.OnStartup restores the validated UI culture, acquires a named local mutex, loads settings,
+builds the DI container, initializes SQLite and invokes pending-job recovery.
+It then resolves the singleton MainWindow/MainViewModel. OnExit disposes services.
+Generated async commands call Core services rather than duplicating pipeline logic
+in XAML code-behind.
 
-## Rapor ve kanıt
+CurrentPage changes the persistent shell without replacing capture services.
+Home/history/tasks read existing local records; report projections use the saved
+bilingual object. Settings retains a modal save/cancel dialog behind its summary
+page; developer diagnostics are advanced content. The sidebar adapts from 220 to
+176 WPF units below an 1100-unit window width. Bounded lists use recycling
+virtualization; fixture layouts are not a claim of real OS DPI certification.
 
-Tek bir yapılandırılmış rapor taslağı, aynı başlıkları iki dilde sunar. Karar, görüş, ayrışma, görev ve açık sorular mevcut transkript satırından kelimesi kelimesine alıntılanır. Görevlerde sorumlu ve tarih iki dil için ortak alanlardır. Uygulama alıntıyı satırla karşılaştırır, bilinen bazı tarih uyuşmazlıklarını işaretler ve rapor üretildikten sonra transkript değişmişse uyarır. Kanıtlar ekranından ilgili ses konumuna gidilebilir. Alıntı eşleşmesi raporun yorumunu tek başına doğrulamadığı için rapor taslak olarak sunulur.
+OpenEvidenceCommand routes an existing source segment to selection/scroll and
+playback. Code-behind handles visual scrolling only. MainWindow.OnClosing waits
+for capture startup or stop before closure; real-device timing remains unverified.
+The model supports one active capture and one loaded meeting detail. Opening
+another meeting during recording returns to the active session. UI guards and
+the capture engine lifecycle semaphore prevent simultaneous sessions by design.
 
-Yerel ses dosyaları ve SQLite kayıtları kullanıcı veri klasöründe durur. Soniox ses kopyasını, OpenAI rapora dahil edilen konuşma metnini işler. API anahtarları Windows DPAPI ile saklanır.
+## 2. Meeting recording lifecycle - current
 
-## Çalıştırma ve doğrulama
+```mermaid
+stateDiagram-v2
+    [*] --> Setup
+    Setup --> Live: validate and start capture
+    Live --> Recorded: safe stop without transcription access
+    Live --> Encoding: safe stop with Soniox access
+    Recorded --> Encoding: supported explicit analysis request
+    Encoding --> Transcribing: prepare and submit tracks
+    Transcribing --> TranscriptReady: save canonical final speech
+    Transcribing --> NoSpeech: no reportable speech
+    Encoding --> Failed: audio/transcription failure
+    Transcribing --> Failed: transcription failure
+    TranscriptReady --> Summarizing: explicit or existing automatic analysis
+    Summarizing --> Completed: save validated draft
+    Summarizing --> TranscriptReady: report error, retain transcript
+    Completed --> Summarizing: changed input/model and requested analysis
+    Completed --> Completed: reuse valid stored result
+    Failed --> Encoding: supported retry using saved references
+```
 
-- Windows ve .NET 10 SDK ile `Start-MeetingAssistant.cmd` uygulamayı derleyip açar.
-- Ayarlar ekranından Soniox ve OpenAI anahtarları ayrı ayrı eklenebilir. Kayıt ve yerel oynatma için anahtar gerekmez.
-- `dotnet test MeetingAssistant.sln -c Release` sentetik ses, SQLite ve sağlayıcı yerine kontrollü yanıtlar kullanan senaryoları çalıştırır. Gerçek toplantılarda Türkçe, İngilizce ve karma dil, uzaktan söz kesme, arka plan konuşması ve cihaz geçişi ayrıca ölçülmelidir.
+Names match MeetingStatus. Imports normalize media before creating a record,
+then use Recorded or Transcribing according to Soniox access; they skip Live.
+TranscriptReady may mean manual analysis mode, absent OpenAI access, or a report
+error. NoSpeech is terminal for ordinary UI analysis. Recovery scans Live,
+Encoding, Transcribing, Summarizing and records with pending cleanup of locally
+saved channel results. Recovery can reach billable analysis under current policy.
+
+## Audio capture and media - current
+
+WasapiDualCaptureEngine coordinates IAudioTrackCapturer implementations:
+MicrophoneTrackCapturer, ProcessLoopbackTrackCapturer and SystemLoopbackTrackCapturer.
+ProcessLoopbackNative contains Windows Core Audio COM interop. AppProcessEnumerator
+resolves root process trees; its process-loopback capability threshold is build
+20348. Older builds use the enabled system-audio fallback with a warning. This
+is not isolated application capture. Browser process capture may include other
+tabs and the UI warns about this scope.
+
+Setup maps to MicOnly, LoopbackOnly and DualLoopbackAndMic. MicOnly uses channel
+Single; dual capture separates RemoteLoopback/LocalMic. Chunks are normalized to
+16 kHz, 16-bit mono PCM with timing metadata. Captured RMS levels and byte counts
+drive health events; process/device changes attempt recovery.
+
+CrashSafePcmWriter queues work off audio callbacks using a bounded 512-chunk
+channel, periodically flushes, fills timing gaps and stores metadata. TryEnqueue
+can fail when full; warnings do not guarantee lossless recording. Recovery restores
+complete persisted samples, not data remaining in memory. Real clock drift,
+dropouts and device switching need measurement.
+
+MediaFoundationEncoderService preserves PCM and writes an AAC/M4A copy using the
+64000-bit/s default, completing through a temporary output name. Import relies
+on installed Windows codecs for WAV/MP3/M4A/MP4, checks duration and rejects other
+formats requiring a separate converter. No new converter is planned for MVP.
+AudioPlaybackService uses NAudio WasapiOut for playback, seek and bounded speaker
+samples; actual output-device verification is pending.
+
+## 3. Audio-to-transcript pipeline - current
+
+```mermaid
+flowchart TD
+    Capture[WASAPI or process audio] --> PCM[Local PCM and metadata]
+    Import[Supported imported media] --> Encode[Media Foundation AAC copy]
+    PCM --> Encode
+    Encode --> Cached{Saved result for this channel?}
+    Cached -->|yes| Tokens[Persisted channel tokens]
+    Cached -->|no| Upload[Soniox file upload]
+    Upload --> Job[Soniox batch job]
+    Job --> Poll[Poll persisted remote job ID]
+    Poll --> Tokens
+    Tokens --> Post[Post-process timing, labels and filler flags]
+    Post --> Final[SQLite canonical AsyncRefined transcript]
+    Tokens --> Cleanup[Delete remote job/file after durable result]
+    Cleanup --> Pending[Checkpoint pending cleanup on failure]
+```
+
+### Soniox boundaries
+
+IAsyncSttProvider is implemented by SonioxAsyncV6Provider. REST uses bearer keys
+from ISecretStore, multipart POST `/files`, POST `/transcriptions` with
+`stt-async-v6`, job polling, token retrieval and deletion. IRealtimeTranslationProvider
+is implemented by SonioxRealtimeV6Client; its WebSocket initial configuration
+contains the key and requests `stt-rt-v6`. These are repository-configured model
+identifiers, not independently verified current service availability.
+
+| Setting | Repository default |
+|---|---|
+| SonioxApiBaseUrl | `https://api.soniox.com/v1` |
+| SonioxRealtimeEndpoint | `wss://stt-rt.soniox.com/transcribe-websocket` |
+| OpenAiApiBaseUrl | `https://api.openai.com/v1` |
+
+These values come from AppSettings; no network availability probe was performed.
+
+Both paths request language identification and default to `tr`/`en` hints.
+Optional glossary context is supplied. Do not infer accuracy for every language
+from configurable hints. Batch diarization is enabled except the ordinary dual
+local-user channel; microphone-only Single and hybrid-room mode allow labels for
+multiple speakers. Labels do not recognize real-world identity.
+
+JobOrchestrator has two workers and an in-memory per-meeting scheduling guard.
+External job/file IDs and channel token results are persisted. Normal polls wait
+two seconds, selected transient HTTP failures wait five seconds, and each pending
+job has a 30-minute wait timeout. Shared HttpClient timeout is ten minutes.
+Upload/start/fetch do not all have automatic retry policies. Cleanup attempts have
+ten-second timeouts and treat missing resources as already removed. Tests verify
+controlled recovery, not live availability or guaranteed deletion at the provider.
+
+Optional live translation creates one/two streams and supports endpoint/final
+tokens, keepalive and reconnect delays capped at 30 seconds. Provisional text is
+presentation-only; final live segments/translations persist separately. The adapter
+does not durably replay audio sent while disconnected, so reconnect is not promised
+lossless. Once selected, the batch final source is canonical for UI/export/analysis.
+
+### Existing activity gate
+
+Microsoft.ML.OnnxRuntime 1.19.2 and SileroVadProcessor already exist for optional
+speech-activity gating, not local speech recognition. No `Assets/silero_vad.onnx`
+file is bundled in the inspected repository; missing/unloadable models fall back
+to RMS energy. Optional high-pass filtering affects the transcription copy only.
+Preserve these team contributions without adding inference dependencies or claiming
+the neural model was exercised.
+
+## Transcript review and speakers - current
+
+TranscriptPostProcessor joins tokens, preserves channel/timing, flags fillers and
+speaker-review cases, and retains meaningful short objections. Default short-speaker
+review threshold is eight seconds; filler threshold is 700 ms. These are settings,
+not accuracy metrics. Canonical source selection avoids mixing live and refined
+segments in final analysis.
+
+Speakers can be renamed, sampled, excluded/restored and merged. Repository merging
+validates an active same-meeting target and moves references transactionally while
+retaining segment IDs. Segments can be excluded from analysis independently.
+EditedText/EffectiveText exist in the domain, but there is no completed text-editor
+mutation/UI or TXT import. voice_profiles and VoiceProfileId are schema scaffolding,
+not automatic identity recognition. No TTS service uses the existing placeholder
+EnableLiveTtsByDefault setting.
+
+## 4. Transcript-to-report pipeline - current and planned controls
+
+```mermaid
+flowchart TD
+    Read[Read canonical transcript and speakers] --> Filter[Exclude filler and filtered speech]
+    Filter --> Fingerprint[Compute input SHA-256 fingerprint]
+    Fingerprint --> Cache{Latest fingerprint and model match?}
+    Cache -->|yes| Reuse[Reuse saved report without AI]
+    Cache -->|no| Request[One OpenAI bilingual structured request]
+    Request --> Parse[Check completion and parse JSON]
+    Parse --> Validate[Validate quotations and supported fields]
+    Validate --> Store[Save report version and fingerprint]
+    Request -->|failure| Retain[Keep transcript and show report error]
+    Filter -. planned .-> Budget[Token preflight and configurable limits]
+    Request -. planned .-> Meter[Record returned usage and cost metadata]
+```
+
+ReportGenerationRequest.FromTranscript removes fillers, excluded speech,
+filtered/merged speakers and noncontributing speaker metadata. Compact JSON
+retains title/date, speaker IDs/names/review flags, and ordered segment IDs,
+timestamps, language and effective text. OpenAI receives text, not meeting audio.
+
+OpenAiGpt54MiniProvider posts to configured `/chat/completions`, defaults to
+`gpt-5.4-mini`, uses bearer authentication, `store=false` and strict JSON schema.
+One successful request supplies executive summary, topics/viewpoints, decisions,
+actions, consensus, disagreements, questions and meeting type in Turkish/English.
+The prompt treats transcript content as untrusted data and forbids invented
+commitments/assignees/dates. Instructions alone do not guarantee factual correctness.
+
+The adapter rejects refusal, incomplete finish reasons, empty content and JSON
+parse errors. It has no internal retry loop, token counter, explicit output token
+parameter, usage extraction or configurable input budget. Failure returns the
+pipeline to TranscriptReady with a report-specific error while keeping final speech.
+
+ReportValidator retains exact contiguous quotes referencing active segments,
+marks invalid/unverified items, resolves speaker-backed assignees and limits date
+normalization to supported explicit forms. It catches some cross-language weekday
+conflicts, not all semantics, numbers or negation. ExecutiveSummary and topic
+summary/title have no evidence field; grounded viewpoints and other statement
+items do. Not every summary sentence has a verified source citation.
+
+The fingerprint covers title/date, active speaker ID/name/review state and segment
+ID/speaker/source/time/language/effective text. Reuse also compares stored model
+name against IReportProvider.ModelName. Prompt/schema/preprocessing versions are
+not part of the cache identity. UI IsReportStale compares input fingerprint only,
+not model. Only the latest report is considered; returning to older input cannot
+reuse a matching non-latest version under current policy.
+
+AutoGenerateReport defaults to true; the explicit analysis command requests reports
+as well. Startup recovery can reach analysis. Opening a meeting/report, changing
+tabs, searching, switching report language, resizing or exporting stored results
+introduces no new analysis. Sprint 4 must reconcile automatic/recovery cost consent
+without silently removing this existing optional feature.
+
+## 5. Local persistence and report retrieval - current
+
+```mermaid
+flowchart LR
+    Config[Settings and encrypted secret file] --> DI[Configured singleton services]
+    VM[ViewModel load/select] --> Repo[IMeetingRepository]
+    Jobs[Live and batch pipelines] --> Repo
+    Repo --> DB[(SQLite WAL)]
+    DB --> Meetings[Meeting metadata and audio/job references]
+    DB --> Speech[Speakers, segments, translations, channel results]
+    DB --> Reports[Versioned report JSON and fingerprint]
+    Meetings --> Repo
+    Speech --> Repo
+    Reports --> Repo
+    Repo --> Project[Local history, tasks and bilingual projections]
+    Project --> WPF[WPF display and language selector]
+    Repo --> Export[Markdown and JSON exporter]
+    Files[Local PCM/meta and M4A] --> Play[Playback or existing WAV export]
+```
+
+SQLite uses WAL, foreign keys, parameterized commands and transactional source
+replacement/merge operations. Tables: meetings, speakers, transcript_segments,
+segment_translations, meeting_reports, stt_track_results and unused voice_profiles
+scaffolding. A read transaction selects canonical speakers/segments; startup
+initialization performs existing column migrations. No replacement ORM/schema is
+introduced.
+
+Meetings store duration, status/error, source/capture metadata and external job
+references. Durable channel results permit reuse before remote cleanup. Reports
+store version, fingerprint, model, unverified count and JSON, but no token usage or
+cost. Overview/tasks query latest reports per meeting and rebuild projections;
+repeated N+1 reads are profiling/optimization debt, not an excuse to replace SQLite.
+
+ReportExporter builds stored UTF-8 Markdown/JSON without analysis. Markdown has
+source anchors and preserves excluded transcript speech; JSON retains domain and
+stale metadata. WAV export wraps recorded PCM/meta only. No PDF/DOCX/slides exporter,
+meeting deletion or persisted task completion is claimed.
+
+## Configuration, key security and privacy - current
+
+Default data directory: `%LOCALAPPDATA%/MeetingAssistant`, containing `meetings.db`,
+`recordings/<meeting-id>/`, `settings.json` and `secrets.dpapi`. Audio, database and
+settings are not encrypted by the application. Local retention and storage access
+need explicit release guidance.
+
+AppSettings.LoadOrDefault reads the default settings path and silently falls back
+on parse/read errors. Sprint 1.1 retains that loaded discovery path for subsequent
+saves even when DataDirectory redirects data; isolated restart tests cover the
+preference edge case. There is still no interactive data relocation workflow.
+Settings saves are not atomic replacements. Recording/import default is 60 minutes;
+the engine clamp is 1-300 minutes and settings UI slider is 15-120 minutes. These
+are separate code limits, not a verified provider duration limit.
+
+DpapiSecretStore uses Windows CurrentUser DPAPI with process environment fallbacks
+SONIOX_API_KEY and OPENAI_API_KEY. PasswordBoxes do not preload plaintext keys;
+blank fields retain existing keys. No dotenv loader exists. The sample template's
+MAX_MEETING_MINUTES and MIN_SPEAKER_TOTAL_SEC are not read by AppSettings and must
+not be documented as effective environment overrides.
+
+DPAPI load catches CryptographicException, but malformed decrypted JSON/file I/O
+need tests. There is no explicit key-clear command, complete redaction policy,
+automated retention or whole-store encryption. Authentication paths are designed
+not to log keys, but absence of leaks in all failure paths is not established.
+Opt-in binding diagnostics may include meeting context and need review before sharing.
+
+## Planned improvements without replacement
+
+Sprint 4 adds preflight/budgets, usage accounting, complete cache identity and a
+bounded oversized-input policy; ordinary input remains one request. Sprints 2/3/6
+verify devices, providers and interruptions. Sprint 5 closes settings/export/security
+gaps. Optional text editing must retain original text and IDs. Profile before bulk
+queries or incremental projections; validate Windows distribution on a clean profile.
+Reuse existing interfaces/services throughout; no new speech engine, web layer,
+provider or agent infrastructure is planned.
+
+## Sprint 1.1 - Branding, localization and development infrastructure
+
+The native production architecture and existing provider/database boundaries are
+unchanged. Core now embeds `Localization/tr-TR.json` and `en-US.json` (349 keys
+each). AppText centralizes application-owned labels/message formats; the WPF
+LocalizationService applies a dynamic ResourceDictionary and culture updates.
+ApplicationLanguage is a new JSON setting, independent of PreferredLanguage,
+original transcript language, ReportLanguageIndex and optional live translation.
+Unsupported/missing UI language falls back to Turkish. Settings persists a change
+before applying it; write failure retains the previous preference and culture.
+
+Runtime changes rebuild local presentation projections and notify bindings only.
+They do not query provider services, restart capture, reload meeting data or change
+stored speaker/transcript/report content. Stable filter IDs are separate from
+translated labels. Date/enum/label MultiBindings observe culture changes; JSON and
+fingerprints remain invariant. Application message envelopes can be relocalized
+without translating captured names, titles or provider details. Existing bilingual
+export/report language remains independent. Localized WPF confirmation/notification
+windows avoid depending on OS Yes/No translations; native file-dialog chrome still
+follows Windows language while application-supplied titles/filters are localized.
+
+Original SVG assets, a WPF DrawingImage, transparent PNGs and a seven-resolution
+ICO live in Wpf/Assets/Branding. ApplicationIcon embeds the icon into the native
+apphost executable. Main, settings, floating captions and confirmation windows set
+Window.Icon; sidebar and settings use the native vector. PNG/ICO resources and
+SVG content are included in Release/publish output. No runtime metadata was altered
+to conceal the framework. PE resource tests compare every embedded icon frame to
+the original source bytes; shell/taskbar cache appearance needs manual acceptance.
+
+MeetingAssistant.Portable.Tests targets net10.0 and links a deliberately limited
+set of actual production source files: domain models, settings, localization,
+provider interfaces, post-processing, validator, exporter and SQLite repository.
+It is a test assembly, not a new backend or parallel business implementation.
+It does not reference the Windows production project or compile WPF, audio,
+Media Foundation, DPAPI or network provider implementations. Native tests also
+execute the ten shared portable cases against the real Core assembly.
+
+Docker uses an official .NET 10 SDK index pinned by verified manifest digest,
+locked NuGet restoration and an isolated non-root test service. The default-deny
+build context excludes user recordings/transcripts/databases/keys/configuration.
+Compose declares no ports/bind mounts, disables runtime networking, uses a read-only
+root plus temporary storage, drops capabilities and limits CPU/memory/processes.
+WPF and WASAPI remain native Windows operations. Docker client and Compose validation
+work, but the Linux engine is unavailable, so no successful Linux build/run is claimed.
+See [branding](BRANDING.md), [localization](LOCALIZATION.md), [Docker](DOCKER.md)
+and [the implementation report](SPRINT_1_1_IMPLEMENTATION_REPORT.md) for evidence.

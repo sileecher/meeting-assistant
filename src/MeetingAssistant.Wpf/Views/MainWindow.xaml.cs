@@ -12,6 +12,11 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = viewModel;
+        viewModel.EvidenceSegmentRequested += (_, segment) =>
+        {
+            TranscriptList.SelectedItem = segment;
+            TranscriptList.ScrollIntoView(segment);
+        };
     }
 
     protected override async void OnClosing(CancelEventArgs e)

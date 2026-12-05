@@ -1,0 +1,355 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Threading;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using MeetingAssistant.Core;
+using MeetingAssistant.Core.Config;
+using MeetingAssistant.Core.Data;
+using MeetingAssistant.Core.Models;
+using MeetingAssistant.Core.Localization;
+using MeetingAssistant.Core.Providers;
+using MeetingAssistant.Wpf.ViewModels;
+using MeetingAssistant.Wpf.Views;
+using MeetingAssistant.Wpf.Presentation;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Xunit;
+
+namespace MeetingAssistant.Tests;
+
+public class PresentationIntegrationTests
+{
+    [Fact]
+    public void StoredMeetingsDriveNavigationReportsSearchTasksAndSpeakerEditsWithoutCredentials()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            var app = new OffscreenApplication();
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            Dispatcher.CurrentDispatcher.BeginInvoke(new Action(async () =>
+            {
+                try { await VerifyAsync(); }
+                catch (Exception ex) { failure = ex; }
+                finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+            }));
+            Dispatcher.Run();
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "Presentation verification timed out.");
+        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static async Task VerifyAsync()
+    {
+        var settings = new AppSettings { DataDirectory = Path.Combine(Path.GetTempPath(), "ma-ui-" + Guid.NewGuid().ToString("N")) };
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.AddDebug());
+        services.AddMeetingAssistantCore(settings);
+        var providers = new NoNetworkProviders();
+        services.AddSingleton<ISecretStore>(new EmptySecrets());
+        services.AddSingleton<IReportProvider>(providers);
+        services.AddSingleton<IAsyncSttProvider>(providers);
+        services.AddSingleton<Func<IRealtimeTranslationProvider>>(_ => () => { providers.LiveCalls++; throw new InvalidOperationException("No live provider is allowed in fixture tests."); });
+        services.AddSingleton<MainViewModel>();
+        await using var provider = services.BuildServiceProvider();
+        var repo = provider.GetRequiredService<IMeetingRepository>();
+        await repo.InitializeAsync();
+        var meeting = new MeetingRecord { Title = "Tasarım değerlendirmesi", Status = MeetingStatus.Completed, TranscriptSource = TranscriptSourceMode.AsyncRefined };
+        await repo.UpsertMeetingAsync(meeting);
+        var speaker = new SpeakerRecord { MeetingId = meeting.Id, DisplayName = "Katılımcı", RawLabel = "1", TotalDurationMs = 8000, SegmentCount = 1 };
+        var segment = new TranscriptSegment { MeetingId = meeting.Id, SpeakerId = speaker.Id, SourceMode = TranscriptSourceMode.AsyncRefined, Text = "Tasarımı yarın inceleyeceğim.", StartMs = 1000, EndMs = 9000 };
+        await repo.ReplaceSpeakersAndSegmentsAsync(meeting.Id, TranscriptSourceMode.AsyncRefined, new[] { speaker }, new[] { segment });
+        var storedSegments = await repo.GetSegmentsAsync(meeting.Id);
+        var id = Assert.Single(storedSegments).Id;
+        var report = new BilingualMeetingReport
+        {
+            ExecutiveSummary = new() { Tr = "Tasarım incelenecek.", En = "The design will be reviewed." },
+            ActionItems = new() { new() { Task = new() { Tr = "Tasarımı incele", En = "Review design" }, Evidence = new() { new(id, segment.Text) } } }
+        };
+        await repo.SaveReportAsync(new() { MeetingId = meeting.Id, ReportJson = JsonSerializer.Serialize(report) });
+        var listener = new BindingListener();
+        PresentationTraceSources.DataBindingSource.Listeners.Add(listener);
+        PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Error;
+        MainWindow? window = null;
+        try
+        {
+            var vm = provider.GetRequiredService<MainViewModel>();
+            await vm.InitializeAsync();
+            await WaitForAsync(() => !vm.IsDetailLoading && vm.HasReport);
+            vm.CandidateApps.Clear();
+            vm.SelectedApp = null;
+            vm.SelectedCaptureMode = CaptureMode.MicOnly;
+            window = new MainWindow(vm);
+            window.ShowActivated = false;
+            window.ShowInTaskbar = false;
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.Left = -10000;
+            window.Top = -10000;
+            window.Show();
+            Assert.Equal(1, vm.TotalMeetingCount);
+            Assert.Equal(1, vm.CompletedReportCount);
+            Assert.Equal(1, vm.ActionItemCount);
+            await vm.RunOrRefreshAnalysisCommand.ExecuteAsync(null);
+            Assert.Contains("OpenAI", vm.WarningBanner);
+            Assert.True(vm.CanAnalyze);
+            vm.WarningBanner = null;
+            foreach (var page in new[] { "Home", "New", "History", "Tasks", "Settings", "Detail" })
+            {
+                vm.NavigateCommand.Execute(page);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.Equal(page, vm.CurrentPage);
+                Capture(window, "fixture-" + page.ToLowerInvariant());
+            }
+            vm.MeetingTitle = " ";
+            await vm.StartCaptureCommand.ExecuteAsync(null);
+            Assert.False(vm.IsRecording);
+            Assert.Contains("başlığını", vm.WarningBanner);
+            vm.MeetingTitle = "Toplantı doğrulaması";
+            vm.WarningBanner = null;
+            vm.SelectedCaptureMode = CaptureMode.LoopbackOnly;
+            await vm.StartCaptureCommand.ExecuteAsync(null);
+            Assert.False(vm.IsRecording);
+            Assert.NotNull(vm.WarningBanner);
+            vm.SelectedCaptureMode = CaptureMode.MicOnly;
+            vm.WarningBanner = null;
+            vm.IsRecording = true;
+            vm.NavigateCommand.Execute("Home");
+            Assert.True(vm.IsRecording);
+            vm.NavigateCommand.Execute("New");
+            Assert.Equal("Active", vm.CurrentPage);
+            Assert.False(vm.CanSetup);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Capture(window, "fixture-active-no-device");
+            var inputTitle = vm.MeetingTitle;
+            var speechLanguage = settings.PreferredLanguage;
+            var segmentText = Assert.Single(vm.Captions).OriginalText;
+            var speakerInput = Assert.Single(vm.ActiveSpeakers);
+            speakerInput.DisplayName = "Unsaved speaker name";
+            vm.HistoryStatus = vm.SelectedMeeting!.Status.ToString();
+            var historyFilter = vm.HistoryStatus;
+            vm.TaskAssignee = "Unspecified";
+            vm.ApplicationLanguage = "en-US";
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Assert.True(vm.IsRecording);
+            Assert.Equal("Active", vm.CurrentPage);
+            Assert.Equal(inputTitle, vm.MeetingTitle);
+            Assert.Equal("Unsaved speaker name", speakerInput.DisplayName);
+            Assert.Equal(segmentText, Assert.Single(vm.Captions).OriginalText);
+            Assert.Equal(speechLanguage, settings.PreferredLanguage);
+            Assert.Equal(0, vm.ReportLanguageIndex);
+            Assert.Equal(historyFilter, vm.HistoryStatus);
+            Assert.Equal("Unspecified", vm.TaskAssignee);
+            Assert.False(vm.TasksView.IsEmpty);
+            Assert.Equal("Home", Application.Current.FindResource("UiAnaSayfa"));
+            Assert.Equal("Toplantı Özeti", vm.ReportSections[0].Title);
+            Assert.Equal("en-US", JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(settings.SettingsJsonPath))!.ApplicationLanguage);
+            vm.MeetingTitle = "";
+            vm.IsRecording = false;
+            await vm.StartCaptureCommand.ExecuteAsync(null);
+            Assert.Equal("Enter a meeting title.", vm.WarningBanner);
+            vm.MeetingTitle = inputTitle;
+            vm.WarningBanner = null;
+            vm.StatusText = AppText.Get("Message075");
+            foreach (var page in new[] { "Home", "New", "History", "Tasks", "Settings", "Detail" })
+            {
+                vm.CurrentPage = page;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Capture(window, "english-" + page.ToLowerInvariant());
+            }
+            foreach (var language in new[] { "en-US", "tr-TR" })
+            {
+                vm.ApplicationLanguage = language;
+                var settingsWindow = new SettingsWindow(settings, new EmptySecrets(), provider.GetRequiredService<MeetingAssistant.Core.Audio.AudioDeviceWatcher>())
+                    { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000 };
+                settingsWindow.Show();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Capture(settingsWindow, language + "-settings-dialog");
+                Assert.Equal("", ((System.Windows.Controls.PasswordBox)settingsWindow.FindName("SonioxKeyBox")).Password);
+                var microphone = (System.Windows.Controls.ComboBox)settingsWindow.FindName("MicComboBox");
+                if (microphone.SelectedItem is MeetingAssistant.Core.Audio.AudioInputDeviceInfo selectedMicrophone)
+                    Assert.Contains(selectedMicrophone.Label, VisualTexts(settingsWindow));
+                Assert.DoesNotContain(VisualTexts(settingsWindow), text => text.StartsWith("AudioInputDeviceInfo {", StringComparison.Ordinal));
+                settingsWindow.Close();
+                var confirmation = new ConfirmationDialog(AppText.Format("Message130", "Deniz", "Özgür"), AppText.Get("Message131"), true)
+                    { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000 };
+                confirmation.Show();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Capture(confirmation, language + "-confirmation");
+                confirmation.Close();
+            }
+            vm.ApplicationLanguage = "tr-TR";
+            Assert.Equal("Ana Sayfa", Application.Current.FindResource("UiAnaSayfa"));
+            vm.ApplicationLanguage = "unsupported";
+            Assert.Equal("tr-TR", vm.ApplicationLanguage);
+            Assert.Equal(0, providers.ReportCalls);
+            Assert.Equal(0, providers.TranscriptionCalls);
+            Assert.Equal(0, providers.LiveCalls);
+            var badPath = Path.Combine(settings.DataDirectory, "not-a-directory");
+            File.WriteAllText(badPath, "isolated fixture");
+            var invalidSettings = new AppSettings { DataDirectory = badPath, ApplicationLanguage = "tr-TR" };
+            Assert.False(LocalizationService.Instance.SaveAndApply(invalidSettings, "en-US", out var saveError));
+            Assert.False(string.IsNullOrWhiteSpace(saveError));
+            Assert.Equal("tr-TR", invalidSettings.ApplicationLanguage);
+            Assert.Equal("tr-TR", AppText.Language);
+            Assert.NotNull(window.Icon);
+            var converter = new UiValueConverter();
+            Assert.Equal(new DateOnly(2026, 12, 5).ToString("d", System.Globalization.CultureInfo.GetCultureInfo("tr-TR")),
+                converter.Convert(new DateOnly(2026, 12, 5), typeof(string), "Date", System.Globalization.CultureInfo.InvariantCulture));
+            Assert.Equal("Katılımcı", Assert.Single((await repo.GetTranscriptAsync(meeting.Id)).Speakers).DisplayName);
+            vm.IsRecording = false;
+            vm.TranscriptSearchQuery = "olmayan";
+            Assert.Empty(vm.Captions);
+            vm.TranscriptSearchQuery = "tasarımı";
+            Assert.Single(vm.Captions);
+            vm.HistorySearch = "olmayan";
+            Assert.True(vm.HistoryView.IsEmpty);
+            vm.HistorySearch = "tasarım";
+            Assert.False(vm.HistoryView.IsEmpty);
+            vm.TaskSearch = "olmayan";
+            Assert.True(vm.TasksView.IsEmpty);
+            vm.TaskSearch = "incele";
+            Assert.False(vm.TasksView.IsEmpty);
+            var task = Assert.Single(vm.TasksView.Cast<SavedTask>());
+            Assert.Equal("Belirtilmedi", task.Row.Assignee);
+            Assert.Equal("Belirtilmedi", task.Row.DueDate);
+            vm.ReportLanguageIndex = 1;
+            Assert.Equal("The design will be reviewed.", vm.ReportSections[0].Rows[0].Text);
+            vm.ReportLanguageIndex = 0;
+            Assert.Equal("Tasarım incelenecek.", vm.ReportSections[0].Rows[0].Text);
+            Assert.Equal("Meeting summary", vm.EnglishReportSections[0].Title);
+            Assert.Equal("Toplantı Özeti", vm.TurkishReportSections[0].Title);
+            Assert.Single((await repo.GetLatestReportAsync(meeting.Id))!.ReportJson.Split("executive_summary").Skip(1));
+            vm.OpenEvidenceCommand.Execute(new EvidenceCitation(id, segment.Text));
+            Assert.Equal(0, vm.DetailTabIndex);
+            var sp = Assert.Single(vm.ActiveSpeakers);
+            sp.DisplayName = "Deniz";
+            await vm.SaveSpeakerNameCommand.ExecuteAsync(sp);
+            Assert.Equal("Deniz", Assert.Single(await repo.GetSpeakersAsync(meeting.Id)).DisplayName);
+            await vm.ToggleSpeakerInReportCommand.ExecuteAsync(Assert.Single(vm.ActiveSpeakers));
+            Assert.Single(vm.FilteredSpeakers);
+            await vm.ToggleSpeakerInReportCommand.ExecuteAsync(Assert.Single(vm.FilteredSpeakers));
+            Assert.Single(vm.ActiveSpeakers);
+            vm.CurrentPage = "Detail";
+            foreach (var tab in new[] { 0, 1, 2, 3 })
+            {
+                vm.DetailTabIndex = tab;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Capture(window, "fixture-detail-tab-" + tab);
+            }
+            foreach (var size in new[] { (1024d, 768d), (1280d, 720d), (1366d, 768d), (1920d, 1080d) })
+            {
+                window.Width = size.Item1; window.Height = size.Item2;
+                window.UpdateLayout();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                foreach (var page in new[] { "Home", "New", "History", "Tasks", "Settings", "Detail" })
+                {
+                    vm.CurrentPage = page;
+                    window.UpdateLayout();
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    if (size.Item1 == 1024)
+                        foreach (var scale in new[] { 1d, 1.25, 1.5 }) Capture(window, $"fixture-{page.ToLowerInvariant()}-1024-{scale * 100:F0}", scale);
+                }
+            }
+            Assert.Empty(listener.Errors);
+            Assert.Equal(0, providers.ReportCalls);
+            Assert.Equal(0, providers.TranscriptionCalls);
+            Assert.Equal(0, providers.LiveCalls);
+            var mergeMeeting = new MeetingRecord { Title = "Birleştirme testi", TranscriptSource = TranscriptSourceMode.AsyncRefined, Status = MeetingStatus.TranscriptReady };
+            await repo.UpsertMeetingAsync(mergeMeeting);
+            var target = new SpeakerRecord { MeetingId = mergeMeeting.Id, DisplayName = "Hedef", RawLabel = "1" };
+            var source = new SpeakerRecord { MeetingId = mergeMeeting.Id, DisplayName = "Kaynak", RawLabel = "2" };
+            await repo.ReplaceSpeakersAndSegmentsAsync(mergeMeeting.Id, TranscriptSourceMode.AsyncRefined, new[] { target, source },
+                new[] { new TranscriptSegment { MeetingId = mergeMeeting.Id, SpeakerId = target.Id, Text = "İlk satır", SourceMode = TranscriptSourceMode.AsyncRefined, EndMs = 1000 },
+                    new TranscriptSegment { MeetingId = mergeMeeting.Id, SpeakerId = source.Id, Text = "İkinci satır", SourceMode = TranscriptSourceMode.AsyncRefined, StartMs = 1000, EndMs = 2000 } });
+            var beforeMerge = await repo.GetSegmentsAsync(mergeMeeting.Id);
+            await repo.MergeSpeakerAsync(source.Id, target.Id);
+            var merged = await repo.GetTranscriptAsync(mergeMeeting.Id);
+            Assert.Single(merged.Speakers);
+            Assert.Equal(beforeMerge.Select(s => s.Id), merged.Segments.Select(s => s.Id));
+            Assert.All(merged.Segments, s => Assert.Equal(target.Id, s.SpeakerId));
+        }
+        finally
+        {
+            window?.Close();
+            PresentationTraceSources.DataBindingSource.Listeners.Remove(listener);
+            await provider.DisposeAsync();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(settings.DataDirectory)) Directory.Delete(settings.DataDirectory, recursive: true);
+        }
+    }
+
+    private static async Task WaitForAsync(Func<bool> predicate)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!predicate()) await Task.Delay(20, timeout.Token);
+    }
+    private static void Capture(Window window, string name, double scale = 1)
+    {
+        var directory = Environment.GetEnvironmentVariable("MEETING_ASSISTANT_UI_ARTIFACTS");
+        if (string.IsNullOrWhiteSpace(directory)) return;
+        Directory.CreateDirectory(directory);
+        window.UpdateLayout();
+        var content = (FrameworkElement)window.Content;
+        var width = content.ActualWidth + content.Margin.Left + content.Margin.Right;
+        var height = content.ActualHeight + content.Margin.Top + content.Margin.Bottom;
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(width * scale), (int)Math.Ceiling(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        var background = new DrawingVisual();
+        using (var context = background.RenderOpen())
+            context.DrawRectangle(window.Background, null, new Rect(0, 0, width, height));
+        bitmap.Render(background);
+        bitmap.Render(content);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = File.Create(Path.Combine(directory, name + ".png"));
+        encoder.Save(stream);
+    }
+    private static IEnumerable<string> VisualTexts(DependencyObject root)
+    {
+        if (root is System.Windows.Controls.TextBlock text) yield return text.Text;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            foreach (var value in VisualTexts(VisualTreeHelper.GetChild(root, i))) yield return value;
+    }
+    private sealed class BindingListener : TraceListener
+    {
+        public List<string> Errors { get; } = new();
+        public override void Write(string? message) { if (message is not null) Errors.Add(message); }
+        public override void WriteLine(string? message) { if (message is not null) Errors.Add(message); }
+    }
+    private sealed class OffscreenApplication : Application
+    {
+        public OffscreenApplication()
+        {
+            foreach (var source in new[] { "Assets/Branding/Logo.xaml", "Resources/Colors.xaml", "Resources/Typography.xaml", "Resources/Buttons.xaml", "Resources/Inputs.xaml", "Resources/Cards.xaml", "Resources/Tables.xaml", "Resources/Navigation.xaml", "Resources/States.xaml" })
+                Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/MeetingAssistant.Wpf;component/" + source, UriKind.Relative) });
+            Resources["Ui"] = new UiValueConverter();
+        }
+        // Application schedules Startup even when Dispatcher.Run is used without App.Run.
+        // Never create production services, recover jobs or open an activating window in tests.
+        protected override void OnStartup(StartupEventArgs e) { }
+    }
+    private sealed class EmptySecrets : ISecretStore
+    {
+        public ApiSecrets Load() => new(null, null);
+        public void Save(ApiSecrets value) { }
+    }
+    private sealed class NoNetworkProviders : IReportProvider, IAsyncSttProvider
+    {
+        public string ModelName => "fixture-model";
+        public string ProviderName => "fixture";
+        public int ReportCalls;
+        public int TranscriptionCalls;
+        public int LiveCalls;
+        public Task<ReportGenerationResult> GenerateBilingualReportAsync(ReportGenerationRequest request, CancellationToken ct = default)
+        { ReportCalls++; throw new InvalidOperationException("Unexpected report request."); }
+        public Task<string> UploadAudioAsync(string path, CancellationToken ct = default) { TranscriptionCalls++; throw new InvalidOperationException(); }
+        public Task<string> StartTranscriptionJobAsync(string id, AsyncSttOptions options, CancellationToken ct = default) { TranscriptionCalls++; throw new InvalidOperationException(); }
+        public Task<AsyncSttJobState> GetJobStatusAsync(string id, CancellationToken ct = default) { TranscriptionCalls++; throw new InvalidOperationException(); }
+        public Task<AsyncSttTranscriptResult> FetchTranscriptAsync(string id, CancellationToken ct = default) { TranscriptionCalls++; throw new InvalidOperationException(); }
+        public Task DeleteRemoteFileAsync(string id, CancellationToken ct = default) { TranscriptionCalls++; throw new InvalidOperationException(); }
+        public Task DeleteRemoteTranscriptionAsync(string id, CancellationToken ct = default) { TranscriptionCalls++; throw new InvalidOperationException(); }
+    }
+}

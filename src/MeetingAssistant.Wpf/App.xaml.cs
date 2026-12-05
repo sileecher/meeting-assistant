@@ -17,6 +17,8 @@ public partial class App : Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        var settings = AppSettings.LoadOrDefault();
+        Presentation.LocalizationService.Instance.Apply(settings.ApplicationLanguage);
         base.OnStartup(e);
 
         _instance = new Mutex(initiallyOwned: true, @"Local\MeetingAssistant", out bool firstInstance);
@@ -24,12 +26,18 @@ public partial class App : Application
         {
             _instance.Dispose();
             _instance = null;
-            MessageBox.Show("Meeting Assistant zaten açık.", "Meeting Assistant");
+            ConfirmationDialog.ShowMessage(AppText.Get("Message001"), AppText.Get("Message002"));
             Shutdown();
             return;
         }
 
-        var settings = AppSettings.LoadOrDefault();
+        if (Environment.GetEnvironmentVariable("MEETING_ASSISTANT_BINDING_LOG") is { Length: > 0 } bindingLog)
+        {
+            var trace = System.Diagnostics.PresentationTraceSources.DataBindingSource;
+            trace.Listeners.Add(new System.Diagnostics.TextWriterTraceListener(bindingLog));
+            trace.Switch.Level = System.Diagnostics.SourceLevels.Error;
+            System.Diagnostics.Trace.AutoFlush = true;
+        }
         var services = new ServiceCollection();
         services.AddLogging(b => b.AddDebug().SetMinimumLevel(LogLevel.Information));
         services.AddMeetingAssistantCore(settings);
@@ -49,11 +57,9 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
-                $"Başlangıç başlatma hatası: {ex.Message}",
-                "Meeting Assistant",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            ConfirmationDialog.ShowMessage(
+                AppText.Format("Message003", (ex.Message)),
+                AppText.Get("Message004"));
             Shutdown(1);
             return;
         }

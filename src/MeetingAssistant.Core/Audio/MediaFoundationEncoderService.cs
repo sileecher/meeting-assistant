@@ -89,15 +89,15 @@ public sealed class MediaFoundationEncoderService
         if (ext is ".webm" or ".ogg" or ".opus")
         {
             throw new NotSupportedException(
-                $"'{ext}' dosyaları için opsiyonel LGPL ffmpeg dönüştürücüsü gerekir (.wav, .mp3, .m4a, .mp4 doğrudan desteklenir).");
+                AppText.Format("Message011", (ext)));
         }
 
         using var reader = new MediaFoundationReader(inputPath);
         var duration = reader.TotalTime;
         if (duration <= TimeSpan.Zero)
-            throw new InvalidDataException("Dosyada okunabilir bir ses kaydı bulunamadı.");
+            throw new InvalidDataException(AppText.Get("Message012"));
         if (duration > _settings.GetMeetingDurationLimit())
-            throw new InvalidDataException($"Dosya {_settings.GetMeetingDurationLimit().TotalMinutes:F0} dakikalık toplantı sınırını aşıyor.");
+            throw new InvalidDataException(AppText.Format("Message013", (_settings.GetMeetingDurationLimit().TotalMinutes)));
         ISampleProvider sp = reader.ToSampleProvider();
         if (sp.WaveFormat.Channels > 1)
             sp = new StereoToMonoSampleProvider(sp) { LeftVolume = 0.5f, RightVolume = 0.5f };

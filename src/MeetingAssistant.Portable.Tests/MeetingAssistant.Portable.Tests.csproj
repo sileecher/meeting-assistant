@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <!-- Compile the actual portable production files; no second implementation or Windows project reference. -->
+  <ItemGroup>
+    <Compile Include="../MeetingAssistant.Core/Models/*.cs" Link="Production/Models/%(Filename)%(Extension)" />
+    <Compile Include="../MeetingAssistant.Core/Config/AppSettings.cs" Link="Production/AppSettings.cs" />
+    <Compile Include="../MeetingAssistant.Core/GlobalUsings.cs" Link="Production/GlobalUsings.cs" />
+    <Compile Include="../MeetingAssistant.Core/Localization/AppText.cs" Link="Production/AppText.cs" />
+    <Compile Include="../MeetingAssistant.Core/Providers/IReportProvider.cs" Link="Production/IReportProvider.cs" />
+    <Compile Include="../MeetingAssistant.Core/Providers/IAsyncSttProvider.cs" Link="Production/IAsyncSttProvider.cs" />
+    <Compile Include="../MeetingAssistant.Core/Pipeline/TranscriptPostProcessor.cs" Link="Production/TranscriptPostProcessor.cs" />
+    <Compile Include="../MeetingAssistant.Core/Pipeline/ReportValidator.cs" Link="Production/ReportValidator.cs" />
+    <Compile Include="../MeetingAssistant.Core/Export/ReportExporter.cs" Link="Production/ReportExporter.cs" />
+    <Compile Include="../MeetingAssistant.Core/Data/MeetingRepository.cs" Link="Production/MeetingRepository.cs" />
+    <EmbeddedResource Include="../MeetingAssistant.Core/Localization/*.json" LogicalName="MeetingAssistant.Localization.%(Filename).json" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit" Version="2.6.6" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.5.6"><PrivateAssets>all</PrivateAssets></PackageReference>
+  </ItemGroup>
+</Project>

@@ -1,458 +1,641 @@
-<Window x:Class="MeetingAssistant.Wpf.Views.MainWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Meeting Assistant — Windows WASAPI + Canlı Çeviri &amp; Rapor"
-        Height="820" Width="1360" MinHeight="660" MinWidth="1040"
-        WindowStartupLocation="CenterScreen"
-        Background="{StaticResource BgPrimary}" Foreground="{StaticResource TextPrimary}"
-        FontFamily="{StaticResource AppFont}">
-
-    <Grid Margin="14">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
-
-        <!-- TOP CAPTURE & WASAPI HEALTH BAR -->
-        <Border Grid.Row="0" Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderSubtle}"
-                BorderThickness="1" CornerRadius="10" Padding="14">
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:loc="clr-namespace:MeetingAssistant.Wpf.Presentation" Icon="/MeetingAssistant.Wpf;component/Assets/Branding/app.ico" Language="{Binding CultureName, Source={x:Static loc:LocalizationService.Instance}, ConverterCulture=en-US}" x:Class="MeetingAssistant.Wpf.Views.MainWindow" Title="Meeting Assistant" Width="1280" Height="820" MinWidth="680" MinHeight="480" WindowStartupLocation="CenterScreen" UseLayoutRounding="True" Background="{StaticResource BgPrimary}" Foreground="{StaticResource TextPrimary}" FontFamily="{StaticResource AppFont}" FontSize="14">
+    <Window.Resources>
+        <DataTemplate x:Key="MeetingRow">
             <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-
-                <!-- Row 0: Title, Badges, Primary Actions -->
-                <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,12">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="Meeting Assistant" FontSize="18" FontWeight="SemiBold"
-                                   VerticalAlignment="Center" Margin="0,0,12,0" />
-                        <Border Background="{StaticResource BgCard}" CornerRadius="6" Padding="8,4" Margin="0,0,8,0">
-                            <TextBlock Text="{Binding OsCapabilityBadge}" Foreground="{StaticResource AccentBlue}" FontSize="11" />
-                        </Border>
-                        <Border Background="{StaticResource BgCard}" CornerRadius="6" Padding="8,4">
-                            <TextBlock Text="{Binding ApiKeysBadge}" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                        </Border>
-                    </StackPanel>
-
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <Button Content="⚙ Ayarlar" Command="{Binding OpenSettingsCommand}" Margin="0,0,6,0" />
-                        <Button Content="Klasör" Command="{Binding OpenRecordingsFolderCommand}" Margin="0,0,6,0" />
-                        <Button Content="Yüzer Altyazı" Command="{Binding ToggleFloatingOverlayCommand}" Margin="0,0,6,0" />
-                        <Button Content="Dosya Aç" Command="{Binding ImportAudioFileCommand}" Margin="0,0,10,0" />
-                        <Button Content="● Kaydı Başlat" Command="{Binding StartCaptureCommand}"
-                                Background="{StaticResource AccentGreen}" Foreground="#052E16"
-                                FontWeight="SemiBold" BorderThickness="0" Margin="0,0,6,0" />
-                        <Button Content="■ Durdur" Command="{Binding StopCaptureCommand}"
-                                Background="{StaticResource AccentRed}" Foreground="White"
-                                FontWeight="SemiBold" BorderThickness="0" />
-                    </StackPanel>
-                </DockPanel>
-
-                <!-- Row 1: App Picker, Capture Mode, Title/Glossary, VU Meters -->
-                <Grid Grid.Row="1">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2.1*" />
-                        <ColumnDefinition Width="1.15*" />
-                        <ColumnDefinition Width="1.5*" />
-                        <ColumnDefinition Width="1.35*" />
-                        <ColumnDefinition Width="1.35*" />
-                    </Grid.ColumnDefinitions>
-
-                    <!-- Target Process Picker -->
-                    <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                        <TextBlock Text="Hedef Uygulama (Process Loopback — Root PID)" Foreground="{StaticResource TextMuted}" FontSize="11" Margin="0,0,0,4" />
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Yenile" Command="{Binding RefreshApplicationsCommand}"
-                                    Padding="10,4" Margin="6,0,0,0" />
-                            <ComboBox ItemsSource="{Binding CandidateApps}" SelectedItem="{Binding SelectedApp}"
-                                      DisplayMemberPath="Label" Height="30" />
-                        </DockPanel>
-                    </StackPanel>
-
-                    <!-- Capture Mode -->
-                    <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                        <TextBlock Text="Yakalama Modu" Foreground="{StaticResource TextMuted}" FontSize="11" Margin="0,0,0,4" />
-                        <ComboBox ItemsSource="{Binding AvailableCaptureModes}" SelectedItem="{Binding SelectedCaptureMode}" Height="30" />
-                    </StackPanel>
-
-                    <!-- Meeting Title & Glossary -->
-                    <StackPanel Grid.Column="2" Margin="0,0,10,0">
-                        <TextBlock Text="Toplantı Başlığı / İsim &amp; Terim İpucu (virgülle)" Foreground="{StaticResource TextMuted}" FontSize="11" Margin="0,0,0,4" />
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="6" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBox Grid.Column="0" Text="{Binding MeetingTitle, UpdateSourceTrigger=PropertyChanged}" ToolTip="Toplantı başlığı" />
-                            <TextBox Grid.Column="2" Text="{Binding GlossaryTermsText, UpdateSourceTrigger=PropertyChanged}" ToolTip="Örn: Ece, Kağan, Sprint, PostgreSQL" />
-                        </Grid>
-                    </StackPanel>
-
-                    <!-- Live & Hybrid Checkboxes -->
-                    <StackPanel Grid.Column="3" Margin="0,0,10,0" VerticalAlignment="Center">
-                        <CheckBox Content="Canlı TR ↔ EN Çeviri" IsChecked="{Binding LiveTranslationEnabled}"
-                                  Foreground="{StaticResource TextPrimary}" Margin="0,8,0,6" />
-                        <CheckBox Content="Hibrit Oda (Çoklu Mic)" IsChecked="{Binding LocalMultiSpeaker}"
-                                  Foreground="{StaticResource TextPrimary}" />
-                    </StackPanel>
-
-                    <!-- Per-Channel Live VU Health Meters -->
-                    <StackPanel Grid.Column="4" VerticalAlignment="Center">
-                        <DockPanel Margin="0,0,0,3">
-                            <TextBlock Text="Remote VU" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding RemoteBytesText}" Foreground="{StaticResource AccentBlue}" FontSize="11" />
-                        </DockPanel>
-                        <ProgressBar Value="{Binding RemoteVuPercent}" Maximum="100" Height="7" Margin="0,0,0,6"
-                                     Background="{StaticResource BgPrimary}" Foreground="{StaticResource AccentBlue}" BorderThickness="0" />
-                        <DockPanel Margin="0,0,0,3">
-                            <TextBlock Text="Local Mic VU" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding LocalBytesText}" Foreground="{StaticResource AccentGreen}" FontSize="11" />
-                        </DockPanel>
-                        <ProgressBar Value="{Binding LocalVuPercent}" Maximum="100" Height="7"
-                                     Background="{StaticResource BgPrimary}" Foreground="{StaticResource AccentGreen}" BorderThickness="0" />
-                    </StackPanel>
-                </Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="{Binding Title}" Style="{StaticResource CardHeading}"/>
+                    <WrapPanel Margin="0,8,0,0">
+                        <TextBlock Margin="0,0,16,0">
+                            <TextBlock.Text>
+                                <MultiBinding Converter="{StaticResource Ui}" ConverterParameter="Date">
+                                    <Binding Path="MeetingDate"/>
+                                    <Binding Source="{x:Static loc:LocalizationService.Instance}" Path="CultureName"/>
+                                </MultiBinding>
+                            </TextBlock.Text>
+                        </TextBlock>
+                        <TextBlock Margin="0,0,16,0">
+                            <TextBlock.Text>
+                                <MultiBinding Converter="{StaticResource Ui}" ConverterParameter="Duration">
+                                    <Binding Path="DurationMs"/>
+                                    <Binding Source="{x:Static loc:LocalizationService.Instance}" Path="CultureName"/>
+                                </MultiBinding>
+                            </TextBlock.Text>
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource StatusBadge}">
+                            <TextBlock.Text>
+                                <MultiBinding Converter="{StaticResource Ui}" ConverterParameter="Status">
+                                    <Binding Path="Status"/>
+                                    <Binding Source="{x:Static loc:LocalizationService.Instance}" Path="CultureName"/>
+                                </MultiBinding>
+                            </TextBlock.Text>
+                        </TextBlock>
+                    </WrapPanel>
+                </StackPanel>
+                <Button Grid.Column="1" Content="{DynamicResource UiAc}" Command="{Binding DataContext.OpenMeetingCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" VerticalAlignment="Center"/>
             </Grid>
-        </Border>
-
-        <!-- HEALTH / BROWSER WARNING BANNER -->
-        <Border Grid.Row="1" Margin="0,10,0,0" Background="#451A03" BorderBrush="{StaticResource AccentAmber}"
-                BorderThickness="1" CornerRadius="8" Padding="10,7">
-            <Border.Style>
-                <Style TargetType="Border">
-                    <Setter Property="Visibility" Value="Visible" />
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding WarningBanner}" Value="{x:Null}">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                        </DataTrigger>
-                        <DataTrigger Binding="{Binding WarningBanner}" Value="">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </Border.Style>
-            <TextBlock Text="{Binding WarningBanner}" Foreground="#FDE68A" TextWrapping="Wrap" FontSize="12" />
-        </Border>
-
-        <!-- MAIN 3-PANE WORKSPACE -->
-        <Grid Grid.Row="2" Margin="0,12,0,10">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="260" />
-                <ColumnDefinition Width="1.45*" />
-                <ColumnDefinition Width="1.15*" />
-            </Grid.ColumnDefinitions>
-
-            <!-- LEFT PANE: Meetings & WASAPI Diagnostics -->
-            <Border Grid.Column="0" Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderSubtle}"
-                    BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,10,0">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="180" />
-                    </Grid.RowDefinitions>
-
-                    <TextBlock Grid.Row="0" Text="Toplantılar" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,8" />
-                    <ListBox Grid.Row="1" ItemsSource="{Binding Meetings}" SelectedItem="{Binding SelectedMeeting}"
-                             Background="{StaticResource BgPrimary}" Foreground="{StaticResource TextPrimary}"
-                             BorderBrush="{StaticResource BorderSubtle}">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Margin="2">
-                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                    <DockPanel Margin="0,2,0,0">
-                                        <TextBlock Text="{Binding Status}" Foreground="{StaticResource AccentBlue}" FontSize="11" />
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding MeetingDate, StringFormat={}{0:dd.MM}}"
-                                                   Foreground="{StaticResource TextMuted}" FontSize="11" />
-                                    </DockPanel>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-
-                    <TextBlock Grid.Row="2" Text="WASAPI &amp; Engine Günlüğü" FontWeight="SemiBold" FontSize="12"
-                               Foreground="{StaticResource TextMuted}" Margin="0,12,0,6" />
-                    <ListBox Grid.Row="3" ItemsSource="{Binding DiagnosticsLog}" Background="{StaticResource BgPrimary}"
-                             Foreground="{StaticResource TextMuted}" BorderBrush="{StaticResource BorderSubtle}" FontSize="11" />
-                </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="CaptionRow">
+            <StackPanel>
+                <WrapPanel>
+                    <Button Content="{Binding TimestampText}" Command="{Binding DataContext.PlaySegmentCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" ToolTip="{DynamicResource UiBuSatrdanDinle}"/>
+                    <TextBlock Text="{Binding SpeakerName}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,8"/>
+                    <TextBlock Text="{Binding OriginalLanguage}" Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
+                    <Button Content="{Binding ReportActionLabel}" IsEnabled="{Binding CanChangeReportInclusion}" Command="{Binding DataContext.ToggleSegmentInReportCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                </WrapPanel>
+                <TextBlock Style="{StaticResource SecondaryText}">
+                    <TextBlock.Text>
+                        <MultiBinding Converter="{StaticResource Ui}" ConverterParameter="SegmentLabel">
+                            <Binding Path="SegmentId"/>
+                            <Binding Source="{x:Static loc:LocalizationService.Instance}" Path="CultureName"/>
+                        </MultiBinding>
+                    </TextBlock.Text>
+                </TextBlock>
+                <TextBlock Text="{Binding ReviewLabel}" Foreground="{StaticResource AccentAmber}"/>
+                <TextBlock Text="{Binding OriginalText}"/>
+                <TextBlock Text="{Binding TranslatedText}" Foreground="{StaticResource AccentBlue}" Margin="0,8,0,0"/>
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="SpeakerRow">
+            <Border Style="{StaticResource InformationCard}">
+                <StackPanel>
+                    <TextBlock Text="{Binding ChannelLabel}" Style="{StaticResource SecondaryText}"/>
+                    <TextBox Text="{Binding DisplayName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{DynamicResource UiKonusmacAd}"/>
+                    <TextBlock Text="{Binding StatsText}" Style="{StaticResource SecondaryText}"/>
+                    <WrapPanel Margin="0,8,0,0">
+                        <Button Content="{DynamicResource UiOrnegiDinle}" Command="{Binding DataContext.PlaySpeakerSampleCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                        <Button Content="{DynamicResource UiAdKaydet}" Command="{Binding DataContext.SaveSpeakerNameCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                        <Button Content="{DynamicResource UiRaporaDahilEtmeyiDegistir}" Command="{Binding DataContext.ToggleSpeakerInReportCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                        <Button Content="{DynamicResource UiBirlestir}" Command="{Binding DataContext.MergeSpeakerCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                    </WrapPanel>
+                </StackPanel>
             </Border>
-
-            <!-- CENTER PANE: Playback Bar + Speaker Panel + Live/Final Transcript + Provisional Draft -->
-            <Border Grid.Column="1" Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderSubtle}"
-                    BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,10,0">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <!-- Transcript display filters -->
-                    <DockPanel Grid.Row="0" Margin="0,0,0,8">
-                        <StackPanel>
-                            <TextBlock Text="Transkript" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,5" />
-                            <TextBox Text="{Binding TranscriptSearchQuery, UpdateSourceTrigger=PropertyChanged}"
-                                     Margin="0,0,0,6" ToolTip="Transkript içinde ara" />
-                            <WrapPanel>
-                                <CheckBox Content="Dolgu seslerini gizle" IsChecked="{Binding HideFillers}" Margin="0,0,12,4" />
-                                <CheckBox Content="Rapor dışı sesleri gizle" IsChecked="{Binding HideExcludedSpeech}" Margin="0,0,0,4" />
-                            </WrapPanel>
-                        </StackPanel>
-                    </DockPanel>
-
-                    <!-- Built-In Audio Player Bar -->
-                    <Border Grid.Row="1" Background="{StaticResource BgCard}" CornerRadius="8" Padding="8,6" Margin="0,0,0,8">
-                        <DockPanel>
-                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                                <Button Content="▶ / ⏸" Command="{Binding TogglePlayPauseCommand}" IsEnabled="{Binding HasPlayableAudio}"
-                                        Padding="10,4" Margin="0,0,6,0" />
-                                <Button Content="■" Command="{Binding StopPlaybackCommand}" IsEnabled="{Binding HasPlayableAudio}"
-                                        Padding="8,4" Margin="0,0,10,0" />
-                            </StackPanel>
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                <TextBlock Text="{Binding PlaybackTimeText}" Foreground="{StaticResource TextMuted}"
-                                           FontSize="11" VerticalAlignment="Center" Margin="8,0,8,0" />
-                                <Button Content="WAV Kaydet" Command="{Binding ExportRecordedWavCommand}" Padding="8,4" />
-                            </StackPanel>
-                            <Slider Minimum="0" Maximum="{Binding PlaybackDurationMs}" Value="{Binding PlaybackPositionMs}"
-                                    IsEnabled="{Binding HasPlayableAudio}" VerticalAlignment="Center" />
-                        </DockPanel>
-                    </Border>
-
-                    <Expander Grid.Row="2" Header="Konuşmacılar"
-                              Foreground="{StaticResource AccentBlue}" IsExpanded="False" Margin="0,0,0,8">
-                        <Border Background="{StaticResource BgPrimary}" BorderBrush="{StaticResource BorderSubtle}"
-                                BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,4,0,0" MaxHeight="185">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                                <StackPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <TextBlock Text="Birleştirme hedefi" VerticalAlignment="Center" Margin="0,0,8,0" />
-                                        <ComboBox ItemsSource="{Binding ActiveSpeakers}" DisplayMemberPath="DisplayName"
-                                                  SelectedItem="{Binding MergeTargetSpeaker}" />
-                                    </DockPanel>
-                                    <ItemsControl ItemsSource="{Binding ActiveSpeakers}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <StackPanel Margin="0,3,0,5">
-                                                    <DockPanel>
-                                                        <Button DockPanel.Dock="Left" Content="▶" Padding="6,3" Margin="0,0,6,0"
-                                                                ToolTip="Konuşmacı örneğini kendi ses kanalından dinle"
-                                                                Command="{Binding DataContext.PlaySpeakerSampleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                CommandParameter="{Binding}" />
-                                                        <Button DockPanel.Dock="Right" Content="Kaydet" Padding="8,3" Margin="6,0,0,0"
-                                                                Command="{Binding DataContext.SaveSpeakerNameCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                CommandParameter="{Binding}" />
-                                                        <TextBox Text="{Binding DisplayName, UpdateSourceTrigger=PropertyChanged}" Height="26" />
-                                                    </DockPanel>
-                                                    <WrapPanel Margin="0,3,0,0">
-                                                        <TextBlock Text="{Binding StatsText}" Foreground="{StaticResource TextMuted}"
-                                                                   FontSize="11" VerticalAlignment="Center" Margin="0,0,7,0" />
-                                                        <Button Content="Rapor dışı bırak" Padding="6,2" Margin="0,0,4,0"
-                                                                Command="{Binding DataContext.ToggleSpeakerInReportCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                CommandParameter="{Binding}" />
-                                                        <Button Content="Birleştir" Padding="6,2"
-                                                                Command="{Binding DataContext.MergeSpeakerCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                CommandParameter="{Binding}" />
-                                                    </WrapPanel>
-                                                </StackPanel>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-
-                                    <Expander Header="Rapor dışı bırakılan sesler" Foreground="{StaticResource AccentAmber}" Margin="0,6,0,0">
-                                        <ItemsControl ItemsSource="{Binding FilteredSpeakers}" Margin="0,4,0,0">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <DockPanel Margin="0,2">
-                                                        <Button DockPanel.Dock="Left" Content="▶" Padding="6,2" Margin="0,0,6,0"
-                                                                Command="{Binding DataContext.PlaySpeakerSampleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                CommandParameter="{Binding}" />
-                                                        <Button DockPanel.Dock="Right" Content="Birleştir" Padding="8,2" Margin="4,0,0,0"
-                                                                Command="{Binding DataContext.MergeSpeakerCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                CommandParameter="{Binding}" />
-                                                        <Button DockPanel.Dock="Right" Content="Rapora dahil et" Padding="8,2" Margin="6,0,0,0"
-                                                                Command="{Binding DataContext.ToggleSpeakerInReportCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                CommandParameter="{Binding}" />
-                                                        <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
-                                                        <TextBlock Text="{Binding StatsText}" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" FontSize="11" Margin="8,0,0,0" />
-                                                    </DockPanel>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </Expander>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </Border>
-                    </Expander>
-
-                    <!-- Verbatim Transcript + Translations -->
-                    <ListBox Grid.Row="3" ItemsSource="{Binding Captions}" Background="{StaticResource BgPrimary}"
-                             Foreground="{StaticResource TextPrimary}" BorderBrush="{StaticResource BorderSubtle}"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <Border Background="{StaticResource BgCard}" CornerRadius="8" Padding="10" Margin="2">
-                                    <StackPanel>
-                                        <DockPanel Margin="0,0,0,4">
-                                            <Button DockPanel.Dock="Left" Content="▶" Padding="6,1" Margin="0,0,8,0"
-                                                    ToolTip="Bu satırdan dinle"
-                                                    Command="{Binding DataContext.PlaySegmentCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                    CommandParameter="{Binding}" />
-                                            <Button DockPanel.Dock="Right" Content="{Binding ReportActionLabel}" Padding="6,1" Margin="6,0,0,0"
-                                                    ToolTip="Bu satırın rapora dahil edilmesini değiştir"
-                                                    IsEnabled="{Binding CanChangeReportInclusion}"
-                                                    Command="{Binding DataContext.ToggleSegmentInReportCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                    CommandParameter="{Binding}" />
-                                            <TextBlock Text="{Binding SpeakerName}" FontWeight="SemiBold" Foreground="{StaticResource AccentBlue}" VerticalAlignment="Center" />
-                                            <TextBlock Text="{Binding OriginalLanguage, StringFormat=' ({0})'}" Foreground="{StaticResource TextMuted}" FontSize="11" VerticalAlignment="Center" />
-                                            <TextBlock DockPanel.Dock="Right" Text="{Binding TimestampText}" Foreground="{StaticResource TextMuted}" FontSize="11" VerticalAlignment="Center" />
-                                        </DockPanel>
-                                        <TextBlock Text="{Binding ReviewLabel}" Foreground="{StaticResource AccentAmber}" FontSize="11">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding ReviewLabel}" Value="{x:Null}">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                        <TextBlock Text="{Binding OriginalText}" TextWrapping="Wrap" FontSize="13" />
-                                        <TextBlock Text="{Binding TranslatedText}" TextWrapping="Wrap" FontSize="12"
-                                                   Foreground="#7DD3FC" Margin="0,4,0,0">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding TranslatedText}" Value="{x:Null}">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-
-                    <!-- Ephemeral Provisional Draft (is_final=false) -->
-                    <Border Grid.Row="4" Margin="0,8,0,0" Background="{StaticResource BgCard}"
-                            BorderBrush="{StaticResource AccentBlue}" BorderThickness="1" CornerRadius="8" Padding="10">
-                        <StackPanel>
-                            <TextBlock Text="{Binding DraftSpeaker, TargetNullValue='Canlı Taslak (is_final=false)'}"
-                                       Foreground="{StaticResource TextMuted}" FontSize="11" />
-                            <TextBlock Text="{Binding DraftOriginalText}" FontStyle="Italic" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" />
-                            <TextBlock Text="{Binding DraftTranslatedText}" FontStyle="Italic" Foreground="{StaticResource AccentBlue}" TextWrapping="Wrap" Margin="0,2,0,0" />
-                        </StackPanel>
-                    </Border>
-                </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="EvidenceRow">
+            <WrapPanel>
+                <Button Command="{Binding DataContext.OpenEvidenceCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}">
+                    <Button.Content>
+                        <MultiBinding Converter="{StaticResource Ui}" ConverterParameter="SourceLabel">
+                            <Binding Path="SegmentId"/>
+                            <Binding Source="{x:Static loc:LocalizationService.Instance}" Path="CultureName"/>
+                        </MultiBinding>
+                    </Button.Content>
+                </Button>
+                <TextBlock Text="{Binding Quote}" MaxWidth="460" VerticalAlignment="Center"/>
+            </WrapPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="ReportRow">
+            <Border BorderBrush="{StaticResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="0,12">
+                <StackPanel>
+                    <TextBlock Text="{Binding Text}"/>
+                    <Grid Visibility="{Binding Assignee, Converter={StaticResource Ui}, ConverterParameter=NotEmpty}" Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition/>
+                            <ColumnDefinition/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock>
+                            <TextBlock.Text>
+                                <MultiBinding Converter="{StaticResource Ui}" ConverterParameter="AssigneeLabel">
+                                    <Binding Path="Assignee"/>
+                                    <Binding Source="{x:Static loc:LocalizationService.Instance}" Path="CultureName"/>
+                                </MultiBinding>
+                            </TextBlock.Text>
+                        </TextBlock>
+                        <TextBlock Grid.Column="1">
+                            <TextBlock.Text>
+                                <MultiBinding Converter="{StaticResource Ui}" ConverterParameter="DueDateLabel">
+                                    <Binding Path="DueDate"/>
+                                    <Binding Source="{x:Static loc:LocalizationService.Instance}" Path="CultureName"/>
+                                </MultiBinding>
+                            </TextBlock.Text>
+                        </TextBlock>
+                    </Grid>
+                    <TextBlock Text="{Binding Review}" Foreground="{StaticResource AccentAmber}" FontSize="12" Margin="0,4"/>
+                    <ItemsControl ItemsSource="{Binding Evidence}" ItemTemplate="{StaticResource EvidenceRow}"/>
+                </StackPanel>
             </Border>
-
-            <!-- RIGHT PANE: Bilingual TR / EN Report + Export -->
-            <Border Grid.Column="2" Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderSubtle}"
-                    BorderThickness="1" CornerRadius="10" Padding="12">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <DockPanel Grid.Row="0" Margin="0,0,0,8">
-                        <TextBlock Text="Çift Dilli AI Rapor" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" />
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                            <Button Content="Analiz / Rapor" Command="{Binding RunOrRefreshAnalysisCommand}"
-                                    Background="{StaticResource AccentBlueDark}" BorderThickness="0" Padding="10,4" Margin="0,0,6,0" />
-                            <Button Content="MD" Command="{Binding ExportMarkdownCommand}" Padding="8,4" Margin="0,0,4,0" ToolTip="Markdown indir" />
-                            <Button Content="JSON" Command="{Binding ExportJsonCommand}" Padding="8,4" ToolTip="JSON indir" />
+        </DataTemplate>
+        <DataTemplate x:Key="ComparisonSection">
+            <StackPanel>
+                <TextBlock Text="{Binding Title}" Style="{StaticResource SectionHeading}"/>
+                <ItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource ReportRow}"/>
+            </StackPanel>
+        </DataTemplate>
+    </Window.Resources>
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Ui}, ConverterParameter=Sidebar}"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Border Background="White" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="0,0,1,0" Padding="16,24">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top">
+                    <StackPanel Margin="8,0,0,24">
+                        <Image Source="{StaticResource BrandLogo}" Width="36" Height="36" HorizontalAlignment="Left" AutomationProperties.Name="Meeting Assistant"/>
+                        <TextBlock Text="Meeting Assistant" FontSize="18" FontWeight="SemiBold" Margin="0,8,0,0"/>
+                    </StackPanel>
+                    <RadioButton GroupName="Navigation" Command="{Binding NavigateCommand}" CommandParameter="Home" AutomationProperties.Name="{DynamicResource UiAnaSayfa}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="M1,7 L8,1 15,7 M3,6 L3,15 7,15 7,10 10,10 10,15 13,15 13,6" Width="16" Height="16" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.4" Margin="0,0,12,0"/>
+                            <TextBlock Text="{DynamicResource UiAnaSayfa}"/>
                         </StackPanel>
-                    </DockPanel>
-
-                    <!-- Stale Report Warning -->
-                    <Border Grid.Row="1" Background="#451A03" BorderBrush="{StaticResource AccentAmber}"
-                            BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,8">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Visibility" Value="Collapsed" />
+                        <RadioButton.Style>
+                            <Style TargetType="RadioButton" BasedOn="{StaticResource NavigationItem}">
+                                <Setter Property="IsChecked" Value="False"/>
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsReportStale}" Value="True">
-                                        <Setter Property="Visibility" Value="Visible" />
+                                    <DataTrigger Binding="{Binding CurrentPage}" Value="Home">
+                                        <Setter Property="IsChecked" Value="True"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
-                        </Border.Style>
-                        <TextBlock Text="Rapor önceki transkript veya konuşmacı bilgilerine ait."
-                                   Foreground="#FDE68A" FontSize="11" TextWrapping="Wrap" />
-                    </Border>
-
-                    <TabControl Grid.Row="2">
-                        <TabItem Header="Türkçe Rapor">
-                            <ScrollViewer Padding="10" VerticalScrollBarVisibility="Auto">
-                                <TextBox Text="{Binding ReportTurkishText, Mode=OneWay}" IsReadOnly="True"
-                                         Background="Transparent" BorderThickness="0" TextWrapping="Wrap" FontSize="13" />
-                            </ScrollViewer>
-                        </TabItem>
-                        <TabItem Header="English Report">
-                            <ScrollViewer Padding="10" VerticalScrollBarVisibility="Auto">
-                                <TextBox Text="{Binding ReportEnglishText, Mode=OneWay}" IsReadOnly="True"
-                                         Background="Transparent" BorderThickness="0" TextWrapping="Wrap" FontSize="13" />
-                            </ScrollViewer>
-                        </TabItem>
-                        <TabItem Header="Kanıtlar">
-                            <ListBox ItemsSource="{Binding ReportEvidence}" Background="{StaticResource BgPrimary}"
-                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        </RadioButton.Style>
+                    </RadioButton>
+                    <RadioButton GroupName="Navigation" Command="{Binding NavigateCommand}" CommandParameter="New" AutomationProperties.Name="{DynamicResource UiYeniToplant}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="M8,1 L8,15 M1,8 L15,8" Width="16" Height="16" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.4" Margin="0,0,12,0"/>
+                            <TextBlock Text="{DynamicResource UiYeniToplant}"/>
+                        </StackPanel>
+                        <RadioButton.Style>
+                            <Style TargetType="RadioButton" BasedOn="{StaticResource NavigationItem}">
+                                <Setter Property="IsChecked" Value="False"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CurrentPage}" Value="New">
+                                        <Setter Property="IsChecked" Value="True"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding CurrentPage}" Value="Active">
+                                        <Setter Property="IsChecked" Value="True"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </RadioButton.Style>
+                    </RadioButton>
+                    <RadioButton GroupName="Navigation" Command="{Binding NavigateCommand}" CommandParameter="History" AutomationProperties.Name="{DynamicResource UiToplantlarm}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="M2,2 L14,2 14,15 2,15 Z M5,6 L11,6 M5,10 L11,10" Width="16" Height="16" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.4" Margin="0,0,12,0"/>
+                            <TextBlock Text="{DynamicResource UiToplantlarm}"/>
+                        </StackPanel>
+                        <RadioButton.Style>
+                            <Style TargetType="RadioButton" BasedOn="{StaticResource NavigationItem}">
+                                <Setter Property="IsChecked" Value="False"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CurrentPage}" Value="History">
+                                        <Setter Property="IsChecked" Value="True"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding CurrentPage}" Value="Detail">
+                                        <Setter Property="IsChecked" Value="True"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </RadioButton.Style>
+                    </RadioButton>
+                    <RadioButton GroupName="Navigation" Command="{Binding NavigateCommand}" CommandParameter="Tasks" AutomationProperties.Name="{DynamicResource UiGorevler}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="M2,4 L4,6 7,2 M9,4 L15,4 M2,11 L4,13 7,9 M9,11 L15,11" Width="16" Height="16" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.4" Margin="0,0,12,0"/>
+                            <TextBlock Text="{DynamicResource UiGorevler}"/>
+                        </StackPanel>
+                        <RadioButton.Style>
+                            <Style TargetType="RadioButton" BasedOn="{StaticResource NavigationItem}">
+                                <Setter Property="IsChecked" Value="False"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CurrentPage}" Value="Tasks">
+                                        <Setter Property="IsChecked" Value="True"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </RadioButton.Style>
+                    </RadioButton>
+                    <RadioButton GroupName="Navigation" Command="{Binding NavigateCommand}" CommandParameter="Settings" AutomationProperties.Name="{DynamicResource UiAyarlar}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="M2,4 L14,4 M2,12 L14,12 M5,1 L5,7 M11,9 L11,15" Width="16" Height="16" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.4" Margin="0,0,12,0"/>
+                            <TextBlock Text="{DynamicResource UiAyarlar}"/>
+                        </StackPanel>
+                        <RadioButton.Style>
+                            <Style TargetType="RadioButton" BasedOn="{StaticResource NavigationItem}">
+                                <Setter Property="IsChecked" Value="False"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CurrentPage}" Value="Settings">
+                                        <Setter Property="IsChecked" Value="True"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </RadioButton.Style>
+                    </RadioButton>
+                </StackPanel>
+                <TextBlock DockPanel.Dock="Bottom" Text="{DynamicResource UiToplantlarnBirAradaTut}" Style="{StaticResource SecondaryText}" VerticalAlignment="Bottom" Margin="12"/>
+            </DockPanel>
+        </Border>
+        <Grid Grid.Column="1" Margin="24">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Border Style="{StaticResource InformationCard}" Padding="12" Visibility="{Binding IsRecording, Converter={StaticResource Ui}, ConverterParameter=Visible}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="{DynamicResource UiKaydaDon}" Command="{Binding ReturnToRecordingCommand}"/>
+                    <StackPanel>
+                        <TextBlock Text="{Binding ActiveMeetingTitle}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding RecordingDurationText}" Foreground="{StaticResource AccentRed}"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+            <Border Grid.Row="1" Style="{StaticResource ErrorState}" Margin="0,0,0,12" Visibility="{Binding WarningBanner, Converter={StaticResource Ui}, ConverterParameter=NotEmpty}">
+                <TextBlock Text="{Binding WarningBanner}"/>
+            </Border>
+            <Grid Grid.Row="2">
+                <Grid Visibility="{Binding CurrentPage, Converter={StaticResource Ui}, ConverterParameter=Page:Home}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource UiAnaSayfa}" Style="{StaticResource PageHeading}"/>
+                            <TextBlock Text="{DynamicResource UiToplantlarnKaydetAnalizEtVeKararlarTakipEt}" Style="{StaticResource SecondaryText}"/>
+                            <UniformGrid Columns="3" Margin="0,24,0,8">
+                                <Border Style="{StaticResource InformationCard}" Margin="0,0,8,0">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource UiToplamToplant}" Style="{StaticResource SecondaryText}"/>
+                                        <TextBlock Text="{Binding TotalMeetingCount}" FontSize="26" Margin="0,8,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource InformationCard}" Margin="0,0,8,0">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource UiHazrRapor}" Style="{StaticResource SecondaryText}"/>
+                                        <TextBlock Text="{Binding CompletedReportCount}" FontSize="26" Margin="0,8,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource InformationCard}" Margin="0,0,8,0">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource UiCkarlanGorev}" Style="{StaticResource SecondaryText}"/>
+                                        <TextBlock Text="{Binding ActionItemCount}" FontSize="26" Margin="0,8,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
+                            <TextBlock Text="{DynamicResource UiBirSonrakiToplantn}" Style="{StaticResource SectionHeading}"/>
+                            <WrapPanel>
+                                <Button Content="{DynamicResource UiYeniToplantBaslat}" Command="{Binding NavigateCommand}" CommandParameter="New" Style="{StaticResource PrimaryButton}"/>
+                                <Button Content="{DynamicResource UiSesDosyasYukle}" Command="{Binding ImportAudioFileCommand}" IsEnabled="{Binding CanSetup}"/>
+                            </WrapPanel>
+                            <TextBlock Text="{DynamicResource UiSonToplantlar}" Style="{StaticResource SectionHeading}"/>
+                            <ItemsControl ItemsSource="{Binding RecentMeetings}" ItemTemplate="{StaticResource MeetingRow}"/>
+                            <TextBlock Text="{DynamicResource UiHenuzToplantYokYeniBirKaytBaslatnVeyaSesDosyasYukleyinRaporlarnz}" Style="{StaticResource EmptyState}" Visibility="{Binding HasMeetings, Converter={StaticResource Ui}, ConverterParameter=Hidden}"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+                <Grid Visibility="{Binding CurrentPage, Converter={StaticResource Ui}, ConverterParameter=Page:New}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource UiYeniToplant}" Style="{StaticResource PageHeading}"/>
+                            <TextBlock Text="{DynamicResource UiSesKaynagnSecinVeKaydaBaslayn}" Style="{StaticResource SecondaryText}"/>
+                            <ProgressBar Style="{StaticResource LoadingState}" Visibility="{Binding StartCaptureCommand.IsRunning, Converter={StaticResource Ui}, ConverterParameter=Visible}"/>
+                            <Border Style="{StaticResource InformationCard}">
+                                <StackPanel>
+                                    <StackPanel IsEnabled="{Binding CanSetup}">
+                                        <TextBlock Text="{DynamicResource UiToplantBaslg}"/>
+                                        <TextBox Text="{Binding MeetingTitle, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{DynamicResource UiToplantBaslg}"/>
+                                        <TextBlock Text="{DynamicResource UiSesKaynag}"/>
+                                        <ComboBox ItemsSource="{Binding AvailableCaptureModes}" SelectedItem="{Binding SelectedCaptureMode}" AutomationProperties.Name="{DynamicResource UiSesKaynag}">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock>
+                                                        <TextBlock.Text>
+                                                            <MultiBinding Converter="{StaticResource Ui}" ConverterParameter="Capture">
+                                                                <Binding/>
+                                                                <Binding Source="{x:Static loc:LocalizationService.Instance}" Path="CultureName"/>
+                                                            </MultiBinding>
+                                                        </TextBlock.Text>
+                                                    </TextBlock>
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                        <StackPanel Visibility="{Binding RequiresApplication, Converter={StaticResource Ui}, ConverterParameter=Visible}">
+                                            <TextBlock Text="{DynamicResource UiHedefUygulama}"/>
+                                            <ComboBox ItemsSource="{Binding CandidateApps}" SelectedItem="{Binding SelectedApp}" DisplayMemberPath="Label" AutomationProperties.Name="{DynamicResource UiHedefUygulama}"/>
+                                            <Button Content="{DynamicResource UiUygulamalarYenile}" Command="{Binding RefreshApplicationsCommand}"/>
+                                        </StackPanel>
+                                        <Expander Header="{DynamicResource UiGelismisSecenekler}" Margin="0,12">
+                                            <StackPanel Margin="0,12">
+                                                <TextBlock Text="{DynamicResource UiSozlukTerimleriVirgulleAyrn}"/>
+                                                <TextBox Text="{Binding GlossaryTermsText, UpdateSourceTrigger=PropertyChanged}"/>
+                                                <CheckBox Content="{DynamicResource UiCanlCeviriVeAltyaz}" IsChecked="{Binding LiveTranslationEnabled}"/>
+                                                <CheckBox Content="{DynamicResource UiHibritOdaMikrofonuBirdenFazlaKisiKullanyor}" IsChecked="{Binding LocalMultiSpeaker}"/>
+                                            </StackPanel>
+                                        </Expander>
+                                        <TextBlock Text="{DynamicResource UiKaydaBaslamadanOnceTumKatlmclarnOnaynAlnTranskripsiyonIcinSesSon}" Style="{StaticResource SecondaryText}" Margin="0,12"/>
+                                        <WrapPanel>
+                                            <Button Content="{DynamicResource UiKaydBaslat}" Command="{Binding StartCaptureCommand}" Style="{StaticResource PrimaryButton}"/>
+                                            <Button Content="{DynamicResource UiSesDosyasYukle}" Command="{Binding ImportAudioFileCommand}"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+                <Grid Visibility="{Binding CurrentPage, Converter={StaticResource Ui}, ConverterParameter=Page:Active}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource UiAktifToplant}" Style="{StaticResource PageHeading}"/>
+                            <TextBlock Text="{Binding ActiveMeetingTitle}" Style="{StaticResource SectionHeading}"/>
+                            <TextBlock Text="{Binding ActiveAudioSource}" Style="{StaticResource SecondaryText}"/>
+                            <Border Style="{StaticResource InformationCard}">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource UiKaytYaplyor}" Foreground="{StaticResource AccentRed}"/>
+                                    <TextBlock Text="{Binding RecordingDurationText}" FontSize="32" Margin="0,8,0,16"/>
+                                    <TextBlock Text="{DynamicResource UiMikrofon}"/>
+                                    <ProgressBar Value="{Binding LocalVuPercent}" Maximum="100" Height="8" Margin="0,8"/>
+                                    <TextBlock Text="{Binding LocalBytesText}" Style="{StaticResource SecondaryText}"/>
+                                    <TextBlock Text="{DynamicResource UiUygulamaSesi}" Margin="0,16,0,0"/>
+                                    <ProgressBar Value="{Binding RemoteVuPercent}" Maximum="100" Height="8" Margin="0,8"/>
+                                    <TextBlock Text="{Binding RemoteBytesText}" Style="{StaticResource SecondaryText}"/>
+                                    <WrapPanel Margin="0,24,0,0">
+                                        <Button Content="{DynamicResource UiToplantyBitir}" Command="{Binding StopCaptureCommand}" Style="{StaticResource DestructiveButton}" IsEnabled="{Binding IsRecording}"/>
+                                        <Button Content="{DynamicResource UiYuzenAltyaz}" Command="{Binding ToggleFloatingOverlayCommand}" IsEnabled="{Binding LiveTranslationEnabled}"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="{DynamicResource UiCanlTranskript}" Style="{StaticResource SectionHeading}"/>
+                            <TextBlock Text="{DynamicResource UiCanlCeviriAcksaKonusmalarBuradaGorunurNihaiTranskriptKayttanSonr}" Style="{StaticResource SecondaryText}"/>
+                            <ItemsControl ItemsSource="{Binding Captions}" ItemTemplate="{StaticResource CaptionRow}"/>
+                            <TextBlock Text="{Binding DraftSpeaker}" Style="{StaticResource SecondaryText}"/>
+                            <TextBlock Text="{Binding DraftOriginalText}" FontStyle="Italic"/>
+                            <TextBlock Text="{Binding DraftTranslatedText}" Foreground="{StaticResource AccentBlue}"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+                <Grid Visibility="{Binding CurrentPage, Converter={StaticResource Ui}, ConverterParameter=Page:History}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="{DynamicResource UiToplantlarm}" Style="{StaticResource PageHeading}"/>
+                        <StackPanel Grid.Row="1">
+                            <TextBlock Text="{DynamicResource UiBaslgaGoreAra}"/>
+                            <TextBox Text="{Binding HistorySearch, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource SearchInput}" AutomationProperties.Name="{DynamicResource UiToplantlardaAra}"/>
+                            <WrapPanel>
+                                <ComboBox ItemsSource="{Binding HistoryStatuses}" DisplayMemberPath="Label" SelectedValuePath="Id" SelectedValue="{Binding HistoryStatus}" MinWidth="220" AutomationProperties.Name="{DynamicResource UiDurumFiltresi}"/>
+                                <CheckBox Content="{DynamicResource UiOnceEnEski}" IsChecked="{Binding OldestFirst}" Margin="16,8"/>
+                            </WrapPanel>
+                        </StackPanel>
+                        <Grid Grid.Row="2">
+                            <ListBox ItemsSource="{Binding HistoryView}" ItemTemplate="{StaticResource MeetingRow}"/>
+                            <TextBlock Text="{DynamicResource UiBuAramaylaEslesenToplantYok}" Style="{StaticResource EmptyState}" Visibility="{Binding HistoryView.IsEmpty, Converter={StaticResource Ui}, ConverterParameter=Visible}"/>
+                        </Grid>
+                    </Grid>
+                </Grid>
+                <Grid Visibility="{Binding CurrentPage, Converter={StaticResource Ui}, ConverterParameter=Page:Detail}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="{Binding SelectedMeetingTitle}" Style="{StaticResource PageHeading}"/>
+                            <WrapPanel>
+                                <TextBlock Margin="0,0,16,0">
+                                    <TextBlock.Text>
+                                        <MultiBinding Converter="{StaticResource Ui}" ConverterParameter="Date">
+                                            <Binding Path="SelectedMeeting.MeetingDate"/>
+                                            <Binding Source="{x:Static loc:LocalizationService.Instance}" Path="CultureName"/>
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
+                                <TextBlock Text="{Binding SelectedDurationText}" Margin="0,0,16,0"/>
+                                <TextBlock Text="{Binding SelectedStatusText}" Style="{StaticResource StatusBadge}"/>
+                            </WrapPanel>
+                            <WrapPanel Margin="0,16,0,0">
+                                <Button Content="{DynamicResource UiAnalizRapor}" Command="{Binding RunOrRefreshAnalysisCommand}" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding CanAnalyze}"/>
+                                <Button Content="{DynamicResource UiMarkdown}" Command="{Binding ExportMarkdownCommand}" IsEnabled="{Binding CanExport}"/>
+                                <Button Content="JSON" Command="{Binding ExportJsonCommand}" IsEnabled="{Binding CanExport}"/>
+                                <Button Content="WAV" Command="{Binding ExportRecordedWavCommand}" IsEnabled="{Binding CanExportWav}"/>
+                            </WrapPanel>
+                        </StackPanel>
+                        <StackPanel Grid.Row="1">
+                            <ProgressBar Style="{StaticResource LoadingState}" Visibility="{Binding IsDetailLoading, Converter={StaticResource Ui}, ConverterParameter=Visible}"/>
+                            <Border Style="{StaticResource InformationCard}" Visibility="{Binding IsProcessing, Converter={StaticResource Ui}, ConverterParameter=Visible}">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding SelectedStatusText}" Style="{StaticResource CardHeading}"/>
+                                    <ProgressBar Style="{StaticResource LoadingState}"/>
+                                    <TextBlock Text="{Binding ProcessingMessage}" Style="{StaticResource SecondaryText}"/>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="{Binding SelectedMeeting.ErrorMessage, Converter={StaticResource Ui}, ConverterParameter=Message}" Foreground="{StaticResource AccentRed}" Margin="0,4"/>
+                        </StackPanel>
+                        <TabControl Grid.Row="2" SelectedIndex="{Binding DetailTabIndex}">
+                            <TabItem Header="{DynamicResource UiTranskript}">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource UiTranskriptteAra}"/>
+                                        <TextBox Text="{Binding TranscriptSearchQuery, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{DynamicResource UiTranskriptteAra}"/>
+                                        <WrapPanel>
+                                            <CheckBox Content="{DynamicResource UiDolguSozleriGizle}" IsChecked="{Binding HideFillers}"/>
+                                            <CheckBox Content="{DynamicResource UiRaporDsKonusmalarGizle}" IsChecked="{Binding HideExcludedSpeech}"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                    <Grid Grid.Row="1">
+                                        <ListBox x:Name="TranscriptList" ItemsSource="{Binding Captions}" ItemTemplate="{StaticResource CaptionRow}"/>
+                                        <TextBlock Text="{DynamicResource UiGosterilecekKonusmaYokKaytHenuzIslenmemisOlabilirVeyaAramaSonucu}" Style="{StaticResource EmptyState}" Visibility="{Binding Captions.Count, Converter={StaticResource Ui}, ConverterParameter=Empty}"/>
+                                    </Grid>
+                                </Grid>
+                            </TabItem>
+                            <TabItem Header="{DynamicResource UiKonusmaclar}">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource UiAynKisiyeAitEtiketleriBirlestirmekIcinOnceHedefKonusmacySecin}" Style="{StaticResource SecondaryText}"/>
+                                        <ComboBox ItemsSource="{Binding ActiveSpeakers}" SelectedItem="{Binding MergeTargetSpeaker}" DisplayMemberPath="DisplayName" AutomationProperties.Name="{DynamicResource UiBirlestirmeHedefi}"/>
+                                        <ItemsControl ItemsSource="{Binding ActiveSpeakers}" ItemTemplate="{StaticResource SpeakerRow}"/>
+                                        <Expander Header="{DynamicResource UiRaporDsKonusmaclar}">
+                                            <ItemsControl ItemsSource="{Binding FilteredSpeakers}" ItemTemplate="{StaticResource SpeakerRow}"/>
+                                        </Expander>
+                                        <TextBlock Text="{DynamicResource UiHenuzKonusmacBulunamad}" Style="{StaticResource EmptyState}" Visibility="{Binding ActiveSpeakers.Count, Converter={StaticResource Ui}, ConverterParameter=Empty}"/>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </TabItem>
+                            <TabItem Header="{DynamicResource UiAiRaporu}">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <StackPanel>
+                                        <WrapPanel>
+                                            <TextBlock Text="{DynamicResource UiAiTarafndanOlusturulanTaslakSonuclarKaynaklarylaDogrulayn}" Foreground="{StaticResource AccentAmber}" VerticalAlignment="Center"/>
+                                            <ComboBox SelectedIndex="{Binding ReportLanguageIndex}" Width="140" Margin="16,4" AutomationProperties.Name="{DynamicResource UiRaporDili}">
+                                                <ComboBoxItem Content="{DynamicResource UiTurkce}"/>
+                                                <ComboBoxItem Content="{DynamicResource UiEnglish}"/>
+                                            </ComboBox>
+                                        </WrapPanel>
+                                        <TextBlock Text="{DynamicResource UiRaporOncekiTranskriptVeyaKonusmacBilgilerineAitGuncelAnalizOlust}" Foreground="{StaticResource AccentAmber}" Margin="0,8" Visibility="{Binding IsReportStale, Converter={StaticResource Ui}, ConverterParameter=Visible}"/>
+                                        <TextBlock Text="{DynamicResource UiHenuzRaporYokTranskriptHazrOldugundaAnalizRaporDugmesiniKullann}" Style="{StaticResource EmptyState}" Visibility="{Binding HasReport, Converter={StaticResource Ui}, ConverterParameter=Hidden}"/>
+                                        <Expander Header="{DynamicResource UiCompareLanguages}" Margin="0,12" Visibility="{Binding HasReport, Converter={StaticResource Ui}, ConverterParameter=Visible}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition/>
+                                                    <ColumnDefinition Width="24"/>
+                                                    <ColumnDefinition/>
+                                                </Grid.ColumnDefinitions>
+                                                <ItemsControl ItemsSource="{Binding TurkishReportSections}" ItemTemplate="{StaticResource ComparisonSection}"/>
+                                                <ItemsControl Grid.Column="2" ItemsSource="{Binding EnglishReportSections}" ItemTemplate="{StaticResource ComparisonSection}"/>
+                                            </Grid>
+                                        </Expander>
+                                        <ItemsControl ItemsSource="{Binding ReportSections}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Title}" Style="{StaticResource SectionHeading}"/>
+                                                        <TextBlock Text="{DynamicResource UiBuBolumdeKaytlBilgiYok}" Style="{StaticResource SecondaryText}" Visibility="{Binding Rows.Count, Converter={StaticResource Ui}, ConverterParameter=Empty}"/>
+                                                        <ItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource ReportRow}" Visibility="{Binding IsActionItems, Converter={StaticResource Ui}, ConverterParameter=Hidden}"/>
+                                                        <DataGrid ItemsSource="{Binding Rows}" Visibility="{Binding IsActionItems, Converter={StaticResource Ui}, ConverterParameter=Visible}" RowHeight="NaN" MaxHeight="480">
+                                                            <DataGrid.Columns>
+                                                                <DataGridTextColumn Header="{DynamicResource UiGorev}" Binding="{Binding Text}" Width="2*">
+                                                                    <DataGridTextColumn.ElementStyle>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="TextWrapping" Value="Wrap"/>
+                                                                            <Setter Property="Padding" Value="8"/>
+                                                                        </Style>
+                                                                    </DataGridTextColumn.ElementStyle>
+                                                                </DataGridTextColumn>
+                                                                <DataGridTextColumn Header="{DynamicResource UiSorumlu}" Binding="{Binding Assignee}" Width="*"/>
+                                                                <DataGridTextColumn Header="{DynamicResource UiTeslimTarihi}" Binding="{Binding DueDate}" Width="*"/>
+                                                                <DataGridTemplateColumn Header="{DynamicResource UiKant}" Width="2*">
+                                                                    <DataGridTemplateColumn.CellTemplate>
+                                                                        <DataTemplate>
+                                                                            <StackPanel>
+                                                                                <TextBlock Text="{Binding Review}" Foreground="{StaticResource AccentAmber}"/>
+                                                                                <ItemsControl ItemsSource="{Binding Evidence}" ItemTemplate="{StaticResource EvidenceRow}"/>
+                                                                            </StackPanel>
+                                                                        </DataTemplate>
+                                                                    </DataGridTemplateColumn.CellTemplate>
+                                                                </DataGridTemplateColumn>
+                                                            </DataGrid.Columns>
+                                                        </DataGrid>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </TabItem>
+                            <TabItem Header="{DynamicResource UiKantlar}">
+                                <ListBox ItemsSource="{Binding ReportEvidence}" ItemTemplate="{StaticResource CaptionRow}"/>
+                            </TabItem>
+                        </TabControl>
+                        <Border Grid.Row="3" Style="{StaticResource InformationCard}" Margin="0,12,0,0">
+                            <StackPanel IsEnabled="{Binding HasPlayableAudio}">
+                                <WrapPanel>
+                                    <Button Content="{DynamicResource UiOynatDuraklat}" Command="{Binding TogglePlayPauseCommand}"/>
+                                    <Button Content="{DynamicResource UiDurdur}" Command="{Binding StopPlaybackCommand}"/>
+                                    <TextBlock Text="{Binding PlaybackTimeText}" VerticalAlignment="Center"/>
+                                </WrapPanel>
+                                <Slider Minimum="0" Maximum="{Binding PlaybackDurationMs}" Value="{Binding PlaybackPositionMs}" AutomationProperties.Name="{DynamicResource UiSesKonumu}"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Grid>
+                <Grid Visibility="{Binding CurrentPage, Converter={StaticResource Ui}, ConverterParameter=Page:Tasks}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="{DynamicResource UiGorevler}" Style="{StaticResource PageHeading}"/>
+                        <StackPanel Grid.Row="1">
+                            <TextBlock Text="{DynamicResource UiKaytlRaporlardanCkarlanGorevlerKaynakToplantdanKantlarInceleyebi}" Style="{StaticResource SecondaryText}"/>
+                            <TextBox Text="{Binding TaskSearch, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{DynamicResource UiGorevlerdeAra}"/>
+                            <ComboBox ItemsSource="{Binding TaskAssignees}" DisplayMemberPath="Label" SelectedValuePath="Id" SelectedValue="{Binding TaskAssignee}" AutomationProperties.Name="{DynamicResource UiSorumluFiltresi}"/>
+                        </StackPanel>
+                        <Grid Grid.Row="2">
+                            <ListBox ItemsSource="{Binding TasksView}">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <StackPanel Margin="5">
-                                            <DockPanel>
-                                                <Button DockPanel.Dock="Left" Content="{Binding TimestampText}" Padding="6,2" Margin="0,0,6,0"
-                                                        ToolTip="Kaynak kaydı bu noktadan dinle"
-                                                        Command="{Binding DataContext.PlaySegmentCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                        CommandParameter="{Binding}" />
-                                                <TextBlock Text="{Binding SpeakerName}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                            </DockPanel>
-                                            <TextBlock Text="{Binding OriginalText}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Row.Text}" Style="{StaticResource CardHeading}"/>
+                                            <WrapPanel Margin="0,8">
+                                                <TextBlock Margin="0,0,24,0">
+                                                    <TextBlock.Text>
+                                                        <MultiBinding Converter="{StaticResource Ui}" ConverterParameter="AssigneeLabel">
+                                                            <Binding Path="Row.Assignee"/>
+                                                            <Binding Source="{x:Static loc:LocalizationService.Instance}" Path="CultureName"/>
+                                                        </MultiBinding>
+                                                    </TextBlock.Text>
+                                                </TextBlock>
+                                                <TextBlock>
+                                                    <TextBlock.Text>
+                                                        <MultiBinding Converter="{StaticResource Ui}" ConverterParameter="DueDateLabel">
+                                                            <Binding Path="Row.DueDate"/>
+                                                            <Binding Source="{x:Static loc:LocalizationService.Instance}" Path="CultureName"/>
+                                                        </MultiBinding>
+                                                    </TextBlock.Text>
+                                                </TextBlock>
+                                                <TextBlock Text="{Binding Row.Review}" Foreground="{StaticResource AccentAmber}" Margin="16,0"/>
+                                            </WrapPanel>
+                                            <Button Content="{Binding Meeting.Title}" Command="{Binding DataContext.OpenTaskCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" HorizontalAlignment="Left"/>
+                                            <ItemsControl ItemsSource="{Binding Row.Evidence}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Quote}" Style="{StaticResource SecondaryText}" Margin="0,4"/>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
                                         </StackPanel>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                        </TabItem>
-                        <TabItem Header="Yan Yana (TR | EN)">
-                            <Grid Margin="6">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="8" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
-                                    <TextBox Text="{Binding ReportTurkishText, Mode=OneWay}" IsReadOnly="True"
-                                             Background="Transparent" BorderThickness="0" TextWrapping="Wrap" FontSize="12" />
-                                </ScrollViewer>
-                                <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
-                                    <TextBox Text="{Binding ReportEnglishText, Mode=OneWay}" IsReadOnly="True"
-                                             Background="Transparent" BorderThickness="0" TextWrapping="Wrap" FontSize="12" />
-                                </ScrollViewer>
-                            </Grid>
-                        </TabItem>
-                    </TabControl>
+                            <TextBlock Text="{DynamicResource UiGosterilecekGorevYokGorevlerToplantRaporlarnzHazrOldugundaBurada}" Style="{StaticResource EmptyState}" Visibility="{Binding TasksView.IsEmpty, Converter={StaticResource Ui}, ConverterParameter=Visible}"/>
+                        </Grid>
+                    </Grid>
                 </Grid>
-            </Border>
+                <Grid Visibility="{Binding CurrentPage, Converter={StaticResource Ui}, ConverterParameter=Page:Settings}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <Border Style="{StaticResource InformationCard}">
+                                <StackPanel>
+                                    <Image Source="{StaticResource BrandLogo}" Width="40" Height="40" HorizontalAlignment="Left"/>
+                                    <TextBlock Text="Meeting Assistant" Style="{StaticResource CardHeading}"/>
+                                    <TextBlock Text="{DynamicResource ProductDescription}" Style="{StaticResource SecondaryText}"/>
+                                    <TextBlock Text="{DynamicResource AppearanceLanguage}" Style="{StaticResource SectionHeading}"/>
+                                    <TextBlock Text="{DynamicResource ApplicationLanguage}"/>
+                                    <ComboBox SelectedValue="{Binding ApplicationLanguage, UpdateSourceTrigger=PropertyChanged}" SelectedValuePath="Tag" AutomationProperties.Name="{DynamicResource ApplicationLanguage}">
+                                        <ComboBoxItem Content="{DynamicResource UiTurkce}" Tag="tr-TR"/>
+                                        <ComboBoxItem Content="{DynamicResource UiEnglish}" Tag="en-US"/>
+                                    </ComboBox>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="{DynamicResource UiAyarlar}" Style="{StaticResource PageHeading}"/>
+                            <Border Style="{StaticResource InformationCard}">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding ProviderSummary}" Style="{StaticResource CardHeading}"/>
+                                    <TextBlock Text="{Binding ApiKeysBadge}" Style="{StaticResource SecondaryText}"/>
+                                    <WrapPanel>
+                                        <Button Content="{DynamicResource UiAyarlarDuzenle}" Command="{Binding OpenSettingsCommand}"/>
+                                        <Button Content="{DynamicResource UiKaytKlasorunuAc}" Command="{Binding OpenRecordingsFolderCommand}"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding StorageDirectory}" Style="{StaticResource SecondaryText}"/>
+                                </StackPanel>
+                            </Border>
+                            <Expander Header="{DynamicResource UiGelismisTanlama}">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding OsCapabilityBadge}"/>
+                                    <ItemsControl ItemsSource="{Binding DiagnosticsLog}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" FontSize="12" Margin="0,4"/>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Expander>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
+            <TextBlock Grid.Row="3" Text="{Binding StatusText}" Style="{StaticResource SecondaryText}" Margin="0,12,0,0"/>
         </Grid>
-
-        <!-- STATUS FOOTER -->
-        <DockPanel Grid.Row="3">
-            <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource TextMuted}" FontSize="12" />
-            <TextBlock DockPanel.Dock="Right" Text="Maks. Tek Kayıt: 60 dk • Ham Ses Varsayılan • Çökme Korumalı PCM"
-                       Foreground="{StaticResource TextMuted}" FontSize="11" />
-        </DockPanel>
     </Grid>
 </Window>

@@ -210,19 +210,19 @@ internal static class ProcessLoopbackNative
                 int hrOp = activateOperation.GetActivateResult(out int activateHr, out object? activatedObj);
                 if (hrOp < 0)
                 {
-                    _tcs.TrySetException(Marshal.GetExceptionForHR(hrOp) ?? new COMException("GetActivateResult failed", hrOp));
+                    _tcs.TrySetException(Marshal.GetExceptionForHR(hrOp) ?? new COMException(AppText.Get("Message014"), hrOp));
                     return 0;
                 }
 
                 if (activateHr < 0)
                 {
-                    _tcs.TrySetException(Marshal.GetExceptionForHR(activateHr) ?? new COMException("Process loopback activation failed", activateHr));
+                    _tcs.TrySetException(Marshal.GetExceptionForHR(activateHr) ?? new COMException(AppText.Get("Message015"), activateHr));
                     return 0;
                 }
 
                 if (activatedObj is not IAudioClientCom client)
                 {
-                    _tcs.TrySetException(new InvalidOperationException("ActivateAudioInterfaceAsync did not return IAudioClient."));
+                    _tcs.TrySetException(new InvalidOperationException(AppText.Get("Message016")));
                     return 0;
                 }
 

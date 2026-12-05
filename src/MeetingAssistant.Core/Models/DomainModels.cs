@@ -32,7 +32,7 @@ public sealed record RecordedTrackMetadata(
 public sealed class MeetingRecord
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
-    public string Title { get; set; } = "Yeni Toplantı";
+    public string Title { get; set; } = AppText.Get("Message031", "tr-TR");
     public DateOnly MeetingDate { get; set; } = DateOnly.FromDateTime(DateTime.Now);
     public CaptureMode CaptureMode { get; set; } = CaptureMode.DualLoopbackAndMic;
     public bool LocalMultiSpeaker { get; set; }

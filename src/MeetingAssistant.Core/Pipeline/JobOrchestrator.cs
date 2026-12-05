@@ -84,14 +84,14 @@ public sealed class JobOrchestrator : IAsyncDisposable
     private async Task<bool> RecoverRecordingAsync(MeetingRecord meeting, CancellationToken ct)
     {
         if (meeting.Id.Length == 0 || Path.GetFileName(meeting.Id) != meeting.Id || meeting.Id is "." or "..")
-            throw new InvalidDataException("Geçersiz kayıt kimliği.");
+            throw new InvalidDataException(AppText.Get("Message032"));
 
         var tracks = CrashSafePcmWriter.RecoverTracks(Path.Combine(_settings.RecordingsDirectory, meeting.Id));
         if (tracks.Count == 0)
         {
             await SetStatusAsync(meeting, MeetingStatus.Failed,
-                "Yarıda kalan kayıttan ses verisi kurtarılamadı.", ct,
-                error: "Yarıda kalan kayıttan ses verisi kurtarılamadı.").ConfigureAwait(false);
+                AppText.Get("Message033"), ct,
+                error: AppText.Get("Message034")).ConfigureAwait(false);
             return false;
         }
 
@@ -99,7 +99,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
         meeting.DurationMs = tracks.Max(t => t.TotalSamplesWritten * 1000 / t.SampleRate);
         meeting.Status = MeetingStatus.Recorded;
         await _repository.UpsertMeetingAsync(meeting, ct).ConfigureAwait(false);
-        Notify(meeting, $"Kesintiden önce diske yazılan kayıt kurtarıldı ({tracks.Count} kanal).");
+        Notify(meeting, AppText.Format("Message035", (tracks.Count)));
         return true;
     }
 
@@ -161,7 +161,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 if (!canTranscribe)
                 {
                     await SetStatusAsync(meeting, MeetingStatus.Recorded,
-                        "Ses yerelde hazır. Transkript için Soniox anahtarını ekleyin.", ct).ConfigureAwait(false);
+                        AppText.Get("Message036"), ct).ConfigureAwait(false);
                     return;
                 }
 
@@ -177,8 +177,8 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 meeting.Status = final.Segments.All(segment => segment.IsFiller)
                     ? MeetingStatus.NoSpeech : MeetingStatus.TranscriptReady;
                 Notify(meeting, meeting.Status == MeetingStatus.NoSpeech
-                    ? "Kayıtta raporlanabilir konuşma bulunamadı."
-                    : "Konuşmacı bazlı transkript hazır.");
+                    ? AppText.Get("Message037")
+                    : AppText.Get("Message038"));
             }
 
             if (meeting.Status == MeetingStatus.NoSpeech ||
@@ -188,13 +188,13 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 await WriteReportAsync(meeting, ct).ConfigureAwait(false);
             else if (meeting.Status != MeetingStatus.Completed)
                 await SetStatusAsync(meeting, MeetingStatus.TranscriptReady,
-                    "Transkript hazır. Rapor için OpenAI anahtarını ekleyin.", ct).ConfigureAwait(false);
+                    AppText.Get("Message039"), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogError(ex, "Meeting pipeline failed for {MeetingId}", meetingId);
             var status = transcriptReady ? MeetingStatus.TranscriptReady : MeetingStatus.Failed;
-            var message = transcriptReady ? $"Transkript hazır. Rapor hatası: {ex.Message}" : $"Transkript hazırlanamadı: {ex.Message}";
+            var message = transcriptReady ? AppText.Format("Message040", (ex.Message)) : AppText.Format("Message041", (ex.Message));
             await SetStatusAsync(meeting, status, message, ct, message).ConfigureAwait(false);
         }
         finally
@@ -208,10 +208,10 @@ public sealed class JobOrchestrator : IAsyncDisposable
         MeetingRecord meeting, IReadOnlyList<RecordedTrackMetadata> tracks, CancellationToken ct)
     {
         if (tracks.Count == 0)
-            throw new InvalidDataException("Bu toplantıya ait ses dosyası bulunamadı.");
+            throw new InvalidDataException(AppText.Get("Message042"));
 
         if (meeting.Status != MeetingStatus.Transcribing)
-            await SetStatusAsync(meeting, MeetingStatus.Encoding, "Ses kanalları hazırlanıyor.", ct).ConfigureAwait(false);
+            await SetStatusAsync(meeting, MeetingStatus.Encoding, AppText.Get("Message043"), ct).ConfigureAwait(false);
         var usableTracks = new List<RecordedTrackMetadata>();
         foreach (var track in tracks)
         {
@@ -222,7 +222,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 continue;
             }
             if (!File.Exists(track.PcmPath))
-                throw new FileNotFoundException($"{track.Channel} ses dosyası bulunamadı.");
+                throw new FileNotFoundException(AppText.Format("Message044", AppText.Channel(track.Channel)));
             if (new FileInfo(track.PcmPath).Length < 2)
                 continue;
 
@@ -247,7 +247,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
         meeting.AudioTracksJson = JsonSerializer.Serialize(usableTracks.Count > 0 ? usableTracks : tracks);
         meeting.Status = MeetingStatus.Transcribing;
         await _repository.UpsertMeetingAsync(meeting, ct).ConfigureAwait(false);
-        Notify(meeting, "Ses konuşmacılara ayrılarak çözümleniyor.");
+        Notify(meeting, AppText.Get("Message045"));
         return usableTracks;
     }
 
@@ -330,7 +330,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 {
                     if (await TryCleanupAsync(token => _asyncStt.DeleteRemoteTranscriptionAsync(jobId, token), jobId, ct).ConfigureAwait(false))
                         await SaveJobRefAsync(meeting, jobs, job with { ExternalJobId = null, Completed = false }, ct).ConfigureAwait(false);
-                    throw new InvalidOperationException($"Soniox transkripsiyon hatası: {state.ErrorMessage ?? "bilinmeyen hata"}.");
+                    throw new InvalidOperationException(AppText.Format("Message046", (state.ErrorMessage ?? AppText.Get("UnknownError"))));
                 }
                 await Task.Delay(TimeSpan.FromSeconds(2), wait.Token).ConfigureAwait(false);
             }
@@ -347,7 +347,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new TimeoutException("Soniox işi bekleme süresini aştı. Mevcut iş kimliğiyle yeniden denenebilir.");
+            throw new TimeoutException(AppText.Get("Message047"));
         }
     }
 
@@ -372,7 +372,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 await SaveJobRefAsync(meeting, jobs, job, ct).ConfigureAwait(false);
             }
             if ((job.ExternalJobId is not null && !job.RemoteJobDeleted) || (job.ExternalFileId is not null && !job.RemoteFileDeleted))
-                Notify(meeting, "Soniox bulut temizliği bekliyor. Yeniden denemek için analizi açın veya uygulamayı yeniden başlatın.");
+                Notify(meeting, AppText.Get("Message048"));
         }
     }
 
@@ -399,7 +399,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
         if (request.ActiveSegments.Count == 0)
         {
             await SetStatusAsync(meeting, MeetingStatus.TranscriptReady,
-                "Rapor için dahil edilen konuşma satırı bulunamadı.", ct).ConfigureAwait(false);
+                AppText.Get("Message049"), ct).ConfigureAwait(false);
             return;
         }
 
@@ -407,11 +407,11 @@ public sealed class JobOrchestrator : IAsyncDisposable
         var previous = await _repository.GetLatestReportAsync(meeting.Id, ct).ConfigureAwait(false);
         if (previous?.InputFingerprint == fingerprint && previous.ModelName == _reportProvider.ModelName)
         {
-            await SetStatusAsync(meeting, MeetingStatus.Completed, "Transkript ve çift dilli rapor güncel.", ct).ConfigureAwait(false);
+            await SetStatusAsync(meeting, MeetingStatus.Completed, AppText.Get("Message050"), ct).ConfigureAwait(false);
             return;
         }
 
-        await SetStatusAsync(meeting, MeetingStatus.Summarizing, "Türkçe ve İngilizce rapor taslağı hazırlanıyor.", ct).ConfigureAwait(false);
+        await SetStatusAsync(meeting, MeetingStatus.Summarizing, AppText.Get("Message051"), ct).ConfigureAwait(false);
         var generated = await _reportProvider.GenerateBilingualReportAsync(request, ct).ConfigureAwait(false);
         var validation = _validator.ValidateAndSanitize(generated.Report, request);
         await _repository.SaveReportAsync(new MeetingReportRecord
@@ -424,7 +424,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
             UnverifiedCount = validation.UnverifiedItemCount,
             ModelName = generated.ModelName
         }, ct).ConfigureAwait(false);
-        await SetStatusAsync(meeting, MeetingStatus.Completed, "Transkript ve çift dilli rapor taslağı hazır.", ct).ConfigureAwait(false);
+        await SetStatusAsync(meeting, MeetingStatus.Completed, AppText.Get("Message052"), ct).ConfigureAwait(false);
     }
 
     private async Task SetStatusAsync(MeetingRecord meeting, MeetingStatus status, string message, CancellationToken ct, string? error = null)

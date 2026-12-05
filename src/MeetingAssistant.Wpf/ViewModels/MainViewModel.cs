@@ -32,15 +32,19 @@ public sealed record CaptionDisplayItem(
     bool IsSegmentExcluded = false,
     bool CanChangeReportInclusion = false)
 {
-    public string ReportActionLabel => IsSegmentExcluded ? "Rapora al" : "Rapor dışı";
+    public string ReportActionLabel => IsSegmentExcluded ? AppText.Get("Message070") : AppText.Get("Message071");
 }
 
 public partial class SpeakerItemViewModel : ObservableObject
 {
     public string SpeakerId { get; }
     public string RawLabel { get; }
-    public string ChannelLabel { get; }
-    public string StatsText { get; }
+    public string ChannelLabel => AppText.Channel(SourceChannel);
+    public string StatsText => AppText.Format("Message072", TimeSpan.FromMilliseconds(_durationMs), _segmentCount)
+        + (_needsReview ? AppText.Get("Message073") : string.Empty);
+    private readonly long _durationMs;
+    private readonly int _segmentCount;
+    private readonly bool _needsReview;
     public long SampleStartMs { get; }
     public long SampleEndMs { get; }
     public bool IsFiltered { get; }
@@ -53,13 +57,18 @@ public partial class SpeakerItemViewModel : ObservableObject
         SpeakerId = record.Id;
         RawLabel = record.RawLabel;
         SourceChannel = record.SourceChannel;
-        ChannelLabel = record.SourceChannel == AudioChannelKind.LocalMic ? "Mikrofon" : "Uygulama";
-        StatsText = $"{TimeSpan.FromMilliseconds(record.TotalDurationMs):mm\\:ss} • {record.SegmentCount} satır" +
-            (record.NeedsReview ? " · İnceleme gerekli" : string.Empty);
+        _durationMs = record.TotalDurationMs;
+        _segmentCount = record.SegmentCount;
+        _needsReview = record.NeedsReview;
         SampleStartMs = record.SampleStartMs;
         SampleEndMs = record.SampleEndMs;
         IsFiltered = record.IsFiltered;
         _displayName = record.DisplayName;
+    }
+    public void RefreshLanguage()
+    {
+        OnPropertyChanged(nameof(ChannelLabel));
+        OnPropertyChanged(nameof(StatsText));
     }
 }
 
@@ -88,6 +97,7 @@ public partial class MainViewModel : ObservableObject
     private string? _playbackPath;
     private int _detailLoadVersion;
     private bool _updatingPlaybackFromTimer;
+    private int _meetingRefreshVersion;
 
     public ObservableCollection<AppTargetInfo> CandidateApps { get; } = new();
     public ObservableCollection<MeetingRecord> Meetings { get; } = new();
@@ -108,7 +118,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _apiKeysBadge = string.Empty;
     [ObservableProperty] private AppTargetInfo? _selectedApp;
     [ObservableProperty] private CaptureMode _selectedCaptureMode = CaptureMode.DualLoopbackAndMic;
-    [ObservableProperty] private string _meetingTitle = $"Toplantı {DateTime.Now:yyyy-MM-dd HH:mm}";
+    [ObservableProperty] private string _meetingTitle = AppText.Format("Message074", (DateTime.Now));
     [ObservableProperty] private string _glossaryTermsText = string.Empty;
     [ObservableProperty] private bool _localMultiSpeaker;
     [ObservableProperty] private bool _liveTranslationEnabled;
@@ -120,17 +130,17 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private SpeakerItemViewModel? _mergeTargetSpeaker;
 
     [ObservableProperty] private bool _isRecording;
-    [ObservableProperty] private string _statusText = "Hazır";
+    [ObservableProperty] private string _statusText = AppText.Get("Message075");
     [ObservableProperty] private string? _warningBanner;
     [ObservableProperty] private double _remoteVuPercent;
     [ObservableProperty] private double _localVuPercent;
-    [ObservableProperty] private string _remoteBytesText = "0 KB";
-    [ObservableProperty] private string _localBytesText = "0 KB";
+    [ObservableProperty] private string _remoteBytesText = AppText.Get("Message076");
+    [ObservableProperty] private string _localBytesText = AppText.Get("Message077");
 
     [ObservableProperty] private bool _isPlayingAudio;
     [ObservableProperty] private double _playbackPositionMs;
     [ObservableProperty] private double _playbackDurationMs = 1;
-    [ObservableProperty] private string _playbackTimeText = "00:00 / 00:00";
+    [ObservableProperty] private string _playbackTimeText = AppText.Get("Message078");
     [ObservableProperty] private bool _hasPlayableAudio;
 
     [ObservableProperty] private string _draftSpeaker = string.Empty;
@@ -138,8 +148,8 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _draftTranslatedText = string.Empty;
 
     [ObservableProperty] private bool _isReportStale;
-    [ObservableProperty] private string _reportTurkishText = "Toplantı tamamlandığında Türkçe rapor (tür, özet, görüşler, kararlar, görevler) burada görünür.";
-    [ObservableProperty] private string _reportEnglishText = "Once a meeting completes, the English report (type, summary, viewpoints, decisions, action items) will appear here.";
+    [ObservableProperty] private string _reportTurkishText = AppText.Get("Message079");
+    [ObservableProperty] private string _reportEnglishText = AppText.Get("Message080");
 
     public MainViewModel(
         AppSettings settings,
@@ -181,7 +191,7 @@ public partial class MainViewModel : ObservableObject
         _captureEngine.HealthUpdated += OnCaptureHealthUpdated;
         _captureEngine.DurationLimitReached += (_, _) => Dispatch(() =>
         {
-            WarningBanner = "Kayıt süre sınırına ulaşıldı. Ses dosyası kaydediliyor.";
+            WarningBanner = AppText.Get("Message081");
             StopCaptureCommand.Execute(null);
         });
         _captureEngine.WarningRaised += (_, msg) => Dispatch(() => { WarningBanner = msg; AddLog(msg); });
@@ -193,9 +203,13 @@ public partial class MainViewModel : ObservableObject
         _liveCoordinator.StatusMessage += (_, msg) => Dispatch(() => AddLog(msg));
 
         _jobOrchestrator.ProgressChanged += OnJobProgressChanged;
+        InitializePresentation();
     }
 
-    partial void OnSelectedAppChanged(AppTargetInfo? value) => WarningBanner = value?.WarningMessage;
+    partial void OnSelectedAppChanged(AppTargetInfo? value)
+    {
+        if (CurrentPage == "New" && RequiresApplication) WarningBanner = AppText.TranslateMessage(value?.WarningMessage);
+    }
 
     partial void OnTranscriptSearchQueryChanged(string value) => ApplyTranscriptFilter();
     partial void OnHideFillersChanged(bool value) => ApplyTranscriptFilter();
@@ -203,6 +217,9 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedMeetingChanged(MeetingRecord? value)
     {
+        _loadedReport = null;
+        BuildReportSections();
+        NotifyDetail();
         if (value is not null && !IsRecording)
             _ = LoadMeetingDetailAsync(value);
     }
@@ -219,15 +236,15 @@ public partial class MainViewModel : ObservableObject
         await RefreshMeetingsAsync();
         if (Meetings.Count > 0 && SelectedMeeting is null)
             SelectedMeeting = Meetings[0];
-        AddLog($"Panel hazır. {OsCapabilityBadge}");
+        AddLog(AppText.Format("Message082", (OsCapabilityBadge)));
     }
 
     private void RefreshApiKeysBadge()
     {
         var s = _secretStore.Load();
-        var soniox = string.IsNullOrWhiteSpace(s.SonioxApiKey) ? "Soniox ✕" : "Soniox ✓";
-        var openai = string.IsNullOrWhiteSpace(s.OpenAiApiKey) ? "OpenAI ✕" : "OpenAI ✓";
-        ApiKeysBadge = $"{soniox}  |  {openai}";
+        var soniox = string.IsNullOrWhiteSpace(s.SonioxApiKey) ? AppText.Get("Message083") : AppText.Get("Message084");
+        var openai = string.IsNullOrWhiteSpace(s.OpenAiApiKey) ? AppText.Get("Message085") : AppText.Get("Message086");
+        ApiKeysBadge = AppText.Format("Message087", (soniox), (openai));
     }
 
     [RelayCommand]
@@ -241,8 +258,9 @@ public partial class MainViewModel : ObservableObject
         if (dlg.ShowDialog() == true)
         {
             RefreshApiKeysBadge();
-            AddLog("Ayarlar ve şifreli DPAPI anahtarları güncellendi.");
-            StatusText = "Ayarlar kaydedildi.";
+            OnPropertyChanged(nameof(ProviderSummary));
+            AddLog(AppText.Get("Message088"));
+            StatusText = AppText.Get("Message089");
         }
     }
 
@@ -264,23 +282,30 @@ public partial class MainViewModel : ObservableObject
         SelectedApp = CandidateApps.FirstOrDefault(a => a.RootPid == previousPid)
             ?? CandidateApps.FirstOrDefault();
 
-        AddLog($"{CandidateApps.Count} uygulama tarandı (Root PID çözümlendi).");
+        AddLog(AppText.Format("Message090", (CandidateApps.Count)));
     }
 
     [RelayCommand]
     private async Task StartCaptureAsync()
     {
-        if (IsRecording)
+        if (IsRecording || ImportAudioFileCommand.IsRunning)
             return;
+
+        if (string.IsNullOrWhiteSpace(MeetingTitle))
+        {
+            WarningBanner = AppText.Get("Message091");
+            return;
+        }
 
         if (SelectedCaptureMode is CaptureMode.DualLoopbackAndMic or CaptureMode.LoopbackOnly && SelectedApp is null)
         {
-            WarningBanner = "Process Loopback için hedef bir uygulama seçin veya Yalnızca Mikrofon (MicOnly) moduna geçin.";
+            WarningBanner = AppText.Get("Message092");
             return;
         }
 
         try
         {
+            StatusText = AppText.Get("Message093");
             _playbackService.Stop();
             _loadedMeetingId = null;
             _playbackPath = null;
@@ -292,17 +317,17 @@ public partial class MainViewModel : ObservableObject
             FilteredSpeakers.Clear();
             ReportEvidence.Clear();
             IsReportStale = false;
-            ReportTurkishText = "Rapor, toplantı sonrası transkript hazır olduğunda üretilebilir.";
-            ReportEnglishText = "The report can be generated once the final transcript is ready.";
+            ReportTurkishText = AppText.Get("Message094");
+            ReportEnglishText = AppText.Get("Message095");
             DraftOriginalText = string.Empty;
             DraftTranslatedText = string.Empty;
-            WarningBanner = SelectedApp?.WarningMessage;
+            WarningBanner = AppText.TranslateMessage(SelectedApp?.WarningMessage);
 
             var glossary = BuildGlossary();
             _activeRecordingMeeting = new MeetingRecord
             {
                 Id = Guid.NewGuid().ToString("N"),
-                Title = string.IsNullOrWhiteSpace(MeetingTitle) ? $"Toplantı {DateTime.Now:HH:mm}" : MeetingTitle.Trim(),
+                Title = string.IsNullOrWhiteSpace(MeetingTitle) ? AppText.Format("Message096", (DateTime.Now)) : MeetingTitle.Trim(),
                 CaptureMode = SelectedCaptureMode,
                 LocalMultiSpeaker = LocalMultiSpeaker,
                 TargetAppName = SelectedApp?.ProcessName,
@@ -322,6 +347,7 @@ public partial class MainViewModel : ObservableObject
                 MicrophoneDeviceId: _settings.SelectedMicrophoneDeviceId);
 
             await _captureEngine.StartAsync(captureOpts);
+            _recordingClock.Restart();
 
             if (LiveTranslationEnabled)
             {
@@ -332,29 +358,30 @@ public partial class MainViewModel : ObservableObject
                     {
                         using var liveTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                         await _liveCoordinator.StartAsync(_activeRecordingMeeting, glossary, liveTimeout.Token);
-                        AddLog("Canlı altyazı bağlantısı açıldı.");
+                        AddLog(AppText.Get("Message097"));
                     }
                     catch (Exception ex)
                     {
                         await _liveCoordinator.StopAsync();
-                        WarningBanner = $"Canlı altyazı açılamadı. Yerel ses kaydı sürüyor. {ex.Message}";
+                        WarningBanner = AppText.Format("Message098", (ex.Message));
                     }
                 }
                 else
                 {
-                    WarningBanner = "Soniox API anahtarı tanımlı değil (⚙ Ayarlar'dan ekleyebilirsiniz) — yerel çökme korumalı PCM kaydı aktif.";
-                    AddLog("API anahtarı yok; yerel WASAPI kaydı modunda çalışıyor.");
+                    WarningBanner = AppText.Get("Message099");
+                    AddLog(AppText.Get("Message100"));
                 }
             }
 
             IsRecording = true;
-            StatusText = $"Kayıt Aktif • {SelectedCaptureMode}";
-            AddLog($"Kayıt başladı: {_activeRecordingMeeting.Title} ({SelectedCaptureMode})");
+            StatusText = AppText.Format("Message101", (PresentationLabels.Capture(SelectedCaptureMode)));
+            AddLog(AppText.Format("Message102", (_activeRecordingMeeting.Title), (SelectedCaptureMode)));
         }
         catch (Exception ex)
         {
-            WarningBanner = $"Kayıt başlatılamadı: {ex.Message}";
-            AddLog($"HATA: {ex.Message}");
+            IsRecording = _captureEngine.IsRunning;
+            WarningBanner = AppText.Format("Message103", (ex.Message));
+            AddLog(AppText.Format("Message104", (ex.Message)));
         }
     }
 
@@ -366,7 +393,7 @@ public partial class MainViewModel : ObservableObject
 
         try
         {
-            StatusText = "Kayıt durduruluyor ve disk tamponları yazılıyor...";
+            StatusText = AppText.Get("Message105");
             var sessionResult = await _captureEngine.StopAsync();
             RemoteVuPercent = 0;
             LocalVuPercent = 0;
@@ -385,20 +412,20 @@ public partial class MainViewModel : ObservableObject
                 }
                 catch (Exception ex)
                 {
-                    AddLog($"Canlı altyazı kapanış hatası: {ex.Message}");
+                    AddLog(AppText.Format("Message106", (ex.Message)));
                 }
                 IsRecording = false;
 
-                AddLog($"Kayıt bitti ({TimeSpan.FromMilliseconds(sessionResult.DurationMs):mm\\:ss}, {sessionResult.Tracks.Count} kanal .pcm kaydedildi).");
+                AddLog(AppText.Format("Message107", (TimeSpan.FromMilliseconds(sessionResult.DurationMs)), (sessionResult.Tracks.Count)));
 
                 if (transcribe)
                 {
                     _jobOrchestrator.EnqueueMeeting(_activeRecordingMeeting.Id);
-                    StatusText = "Konuşmacı bazlı transkript kuyruğa alındı.";
+                    StatusText = AppText.Get("Message108");
                 }
                 else
                 {
-                    StatusText = "Ses kaydı hazır. Transkript için Soniox anahtarını ekleyin.";
+                    StatusText = AppText.Get("Message109");
                 }
 
                 var finishedId = _activeRecordingMeeting.Id;
@@ -411,18 +438,19 @@ public partial class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             IsRecording = _captureEngine.IsRunning;
-            WarningBanner = $"Durdurma hatası: {ex.Message}";
-            AddLog($"HATA: {ex.Message}");
+            WarningBanner = AppText.Format("Message110", (ex.Message));
+            AddLog(AppText.Format("Message111", (ex.Message)));
         }
     }
 
     [RelayCommand]
     private async Task ImportAudioFileAsync()
     {
+        if (IsRecording || StartCaptureCommand.IsRunning) return;
         var dialog = new OpenFileDialog
         {
-            Title = "Toplantı Ses/Video Dosyası Seç",
-            Filter = "Medya Dosyaları (*.wav;*.mp3;*.m4a;*.mp4)|*.wav;*.mp3;*.m4a;*.mp4|Tüm Dosyalar (*.*)|*.*"
+            Title = AppText.Get("Message112"),
+            Filter = AppText.Get("Message113")
         };
 
         if (dialog.ShowDialog() != true)
@@ -435,7 +463,7 @@ public partial class MainViewModel : ObservableObject
             Directory.CreateDirectory(dir);
 
             var destM4a = Path.Combine(dir, "imported.m4a");
-            StatusText = "Dosya MediaFoundation ile 64 kbps M4A formatına hazırlanıyor...";
+            StatusText = AppText.Get("Message114");
             var duration = await Task.Run(() => _encoder.NormalizeImportedMediaToM4a(dialog.FileName, destM4a));
 
             var track = new RecordedTrackMetadata(
@@ -466,30 +494,31 @@ public partial class MainViewModel : ObservableObject
             await _repository.UpsertMeetingAsync(meeting);
             await RefreshMeetingsAsync();
             SelectedMeeting = Meetings.FirstOrDefault(m => m.Id == id);
+            CurrentPage = "Detail";
 
             if (transcribe)
             {
                 _jobOrchestrator.EnqueueMeeting(meeting.Id);
-                StatusText = $"İçe aktarıldı ve STT kuyruğuna eklendi: {meeting.Title}";
+                StatusText = AppText.Format("Message115", (meeting.Title));
             }
             else
             {
-                StatusText = "Dosya içe aktarıldı. Transkript için Soniox anahtarını ekleyin.";
+                StatusText = AppText.Get("Message116");
             }
 
-            AddLog($"Dosya içe aktarıldı: {Path.GetFileName(dialog.FileName)}");
+            AddLog(AppText.Format("Message117", (Path.GetFileName(dialog.FileName))));
         }
         catch (Exception ex)
         {
-            WarningBanner = $"İçe aktarma hatası: {ex.Message}";
-            AddLog($"HATA: {ex.Message}");
+            WarningBanner = AppText.Format("Message118", (ex.Message));
+            AddLog(AppText.Format("Message119", (ex.Message)));
         }
     }
 
     [RelayCommand]
     private async Task RunOrRefreshAnalysisAsync()
     {
-        if (SelectedMeeting is null || IsRecording)
+        if (!CanAnalyze || SelectedMeeting is null || IsRecording)
             return;
 
         try
@@ -500,22 +529,26 @@ public partial class MainViewModel : ObservableObject
             var secrets = _secretStore.Load();
             if (meeting.TranscriptSource != TranscriptSourceMode.AsyncRefined && string.IsNullOrWhiteSpace(secrets.SonioxApiKey))
             {
-                WarningBanner = "Transkript için Ayarlar'dan Soniox anahtarını ekleyin.";
+                WarningBanner = AppText.Get("Message120");
                 return;
             }
             if (meeting.TranscriptSource == TranscriptSourceMode.AsyncRefined && string.IsNullOrWhiteSpace(secrets.OpenAiApiKey))
             {
-                WarningBanner = "Rapor için Ayarlar'dan OpenAI anahtarını ekleyin.";
+                WarningBanner = AppText.Get("Message121");
                 return;
             }
 
+            _pendingAnalysis.Add(meeting.Id);
+            NotifyDetail();
             StatusText = _jobOrchestrator.EnqueueMeeting(meeting.Id, requestReport: true)
-                ? "Toplantı analiz kuyruğuna alındı." : "Bu toplantının işlemi zaten sırada.";
+                ? AppText.Get("Message122") : AppText.Get("Message123");
         }
         catch (Exception ex)
         {
-            WarningBanner = $"Analiz hatası: {ex.Message}";
-            AddLog($"HATA: {ex.Message}");
+            if (SelectedMeeting is not null) _pendingAnalysis.Remove(SelectedMeeting.Id);
+            NotifyDetail();
+            WarningBanner = AppText.Format("Message124", (ex.Message));
+            AddLog(AppText.Format("Message125", (ex.Message)));
         }
     }
 
@@ -560,7 +593,7 @@ public partial class MainViewModel : ObservableObject
             return;
 
         await _repository.RenameSpeakerAsync(speaker.SpeakerId, speaker.DisplayName);
-        AddLog($"Konuşmacı güncellendi: {speaker.RawLabel} → {speaker.DisplayName}");
+        AddLog(AppText.Format("Message126", (speaker.RawLabel), (speaker.DisplayName)));
         if (SelectedMeeting?.Id == meeting?.Id)
             await LoadMeetingDetailAsync(meeting!);
     }
@@ -573,7 +606,7 @@ public partial class MainViewModel : ObservableObject
             return;
 
         await _repository.SetSpeakerFilteredAsync(speaker.SpeakerId, isFiltered: !speaker.IsFiltered);
-        AddLog(speaker.IsFiltered ? $"Rapora dahil edildi: {speaker.DisplayName}" : $"Rapor dışında bırakıldı: {speaker.DisplayName}");
+        AddLog(speaker.IsFiltered ? AppText.Format("Message127", (speaker.DisplayName)) : AppText.Format("Message128", (speaker.DisplayName)));
         if (SelectedMeeting?.Id == meeting?.Id)
             await LoadMeetingDetailAsync(meeting!);
     }
@@ -600,14 +633,15 @@ public partial class MainViewModel : ObservableObject
         var target = MergeTargetSpeaker;
         if (target is null || target.SpeakerId == source.SpeakerId)
         {
-            WarningBanner = "Birleştirme hedefi olarak farklı bir konuşmacı seçin.";
+            WarningBanner = AppText.Get("Message129");
             return;
         }
 
         try
         {
+            if (!ConfirmationDialog.Confirm(AppText.Format("Message130", source.DisplayName, target.DisplayName), AppText.Get("Message131"))) return;
             await _repository.MergeSpeakerAsync(source.SpeakerId, target.SpeakerId);
-            AddLog($"Konuşmacı birleştirildi: {source.DisplayName} → {target.DisplayName}");
+            AddLog(AppText.Format("Message132", (source.DisplayName), (target.DisplayName)));
             if (SelectedMeeting?.Id == meeting?.Id)
                 await LoadMeetingDetailAsync(meeting!);
         }
@@ -637,13 +671,13 @@ public partial class MainViewModel : ObservableObject
 
         if (exported > 0)
         {
-            StatusText = $"{exported} kanal WAV olarak kaydedildi.";
-            AddLog($"{exported} ham PCM kanalı WAV dosyasına sarıldı.");
+            StatusText = AppText.Format("Message133", (exported));
+            AddLog(AppText.Format("Message134", (exported)));
             OpenRecordingsFolder();
         }
         else
         {
-            WarningBanner = "Bu toplantıda dönüştürülecek ham .pcm kaydı bulunamadı.";
+            WarningBanner = AppText.Get("Message135");
         }
     }
 
@@ -657,15 +691,15 @@ public partial class MainViewModel : ObservableObject
         var dlg = new SaveFileDialog
         {
             FileName = $"{SanitizeFileName(meeting.Title)}_rapor.md",
-            Filter = "Markdown (*.md)|*.md"
+            Filter = AppText.Get("Message136")
         };
         if (dlg.ShowDialog() != true || _loadedMeetingId != meeting.Id)
             return;
 
         var md = _exporter.BuildMarkdown(meeting, _loadedReport, _loadedSpeakerRecords, _loadedSegments, isReportStale: IsReportStale);
         File.WriteAllText(dlg.FileName, md);
-        StatusText = $"Markdown dışa aktarıldı: {Path.GetFileName(dlg.FileName)}";
-        AddLog($"Markdown kaydedildi: {dlg.FileName}");
+        StatusText = AppText.Format("Message137", (Path.GetFileName(dlg.FileName)));
+        AddLog(AppText.Format("Message138", (dlg.FileName)));
     }
 
     [RelayCommand]
@@ -678,15 +712,15 @@ public partial class MainViewModel : ObservableObject
         var dlg = new SaveFileDialog
         {
             FileName = $"{SanitizeFileName(meeting.Title)}_rapor.json",
-            Filter = "JSON (*.json)|*.json"
+            Filter = AppText.Get("Message139")
         };
         if (dlg.ShowDialog() != true || _loadedMeetingId != meeting.Id)
             return;
 
         var json = _exporter.BuildJson(meeting, _loadedReport, _loadedSpeakerRecords, _loadedSegments, isReportStale: IsReportStale);
         File.WriteAllText(dlg.FileName, json);
-        StatusText = $"JSON dışa aktarıldı: {Path.GetFileName(dlg.FileName)}";
-        AddLog($"JSON kaydedildi: {dlg.FileName}");
+        StatusText = AppText.Format("Message140", (Path.GetFileName(dlg.FileName)));
+        AddLog(AppText.Format("Message141", (dlg.FileName)));
     }
 
     [RelayCommand]
@@ -707,6 +741,7 @@ public partial class MainViewModel : ObservableObject
     private async Task LoadMeetingDetailAsync(MeetingRecord meeting)
     {
         int loadVersion = ++_detailLoadVersion;
+        IsDetailLoading = true;
         try
         {
             var (speakers, segments) = await _repository.GetTranscriptAsync(meeting.Id);
@@ -740,26 +775,26 @@ public partial class MainViewModel : ObservableObject
                 bool excluded = speaker?.IsFiltered == true || segment.IsExcludedFromReport;
                 return new CaptionDisplayItem(
                     segment.Id, segment.StartMs, segment.EndMs, ReportExporter.FormatTimestamp(segment.StartMs),
-                    speaker?.DisplayName ?? "Konuşmacı belirsiz",
+                    speaker?.DisplayName ?? AppText.Get("Message142"),
                     segment.PrimaryLanguage, segment.EffectiveText, translations.GetValueOrDefault(segment.Id),
                     segment.IsFiller, excluded,
-                    excluded ? "Rapor dışı" : speaker?.NeedsReview == true ? "Konuşmacı incelenecek" : null,
+                    excluded ? AppText.Get("Message143") : speaker?.NeedsReview == true ? AppText.Get("Message144") : null,
                     segment.IsExcludedFromReport, CanChangeReportInclusion: !segment.IsFiller && speaker?.IsFiltered != true);
             }).ToList();
             ApplyTranscriptFilter();
 
             if (meetingChanged || !HasPlayableAudio)
                 LoadPlayback(ResolvePlayableAudioPath(meeting));
-            if (!string.IsNullOrWhiteSpace(meeting.ErrorMessage))
-                WarningBanner = meeting.ErrorMessage;
+            WarningBanner = meeting.ErrorMessage is null ? null : AppText.TranslateMessage(meeting.ErrorMessage);
 
             ReportEvidence.Clear();
             _loadedReport = reportRec is null ? null : JsonSerializer.Deserialize<BilingualMeetingReport>(reportRec.ReportJson);
+            BuildReportSections();
             if (_loadedReport is null || reportRec is null)
             {
                 IsReportStale = false;
-                ReportTurkishText = "Rapor hazır olduğunda burada görünür.";
-                ReportEnglishText = "The report will appear here when ready.";
+                ReportTurkishText = AppText.Get("Message145");
+                ReportEnglishText = AppText.Get("Message146");
                 return;
             }
 
@@ -784,8 +819,12 @@ public partial class MainViewModel : ObservableObject
             if (loadVersion == _detailLoadVersion)
             {
                 _loadedMeetingId = null;
-                WarningBanner = $"Toplantı yüklenirken hata: {ex.Message}";
+                WarningBanner = AppText.Format("Message147", (ex.Message));
             }
+        }
+        finally
+        {
+            if (loadVersion == _detailLoadVersion) { IsDetailLoading = false; NotifyDetail(); }
         }
     }
 
@@ -801,7 +840,7 @@ public partial class MainViewModel : ObservableObject
             _playbackService.Stop();
             HasPlayableAudio = false;
             _playbackPath = null;
-            PlaybackTimeText = "Ses yok";
+            PlaybackTimeText = AppText.Get("Message148");
             if (path is null)
                 return false;
             _playbackService.Load(path);
@@ -811,8 +850,8 @@ public partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            PlaybackTimeText = "Ses açılamadı";
-            WarningBanner = $"Yerel oynatma hatası: {ex.Message}";
+            PlaybackTimeText = AppText.Get("Message149");
+            WarningBanner = AppText.Format("Message150", (ex.Message));
             return false;
         }
     }
@@ -871,7 +910,7 @@ public partial class MainViewModel : ObservableObject
             foreach (var ch in e.Channels)
             {
                 double pct = Math.Clamp(ch.VuLevel * 320.0, 0, 100);
-                string kb = $"{ch.TotalBytesCaptured / 1024.0:F0} KB";
+                string kb = AppText.Format("Message151", (ch.TotalBytesCaptured / 1024.0));
 
                 if (ch.Channel == AudioChannelKind.RemoteLoopback)
                 {
@@ -900,7 +939,7 @@ public partial class MainViewModel : ObservableObject
                 IsPlayingAudio = e.IsPlaying;
                 PlaybackDurationMs = Math.Max(1, e.TotalDurationMs);
                 PlaybackPositionMs = e.PositionMs;
-                PlaybackTimeText = $"{TimeSpan.FromMilliseconds(e.PositionMs):mm\\:ss} / {TimeSpan.FromMilliseconds(e.TotalDurationMs):mm\\:ss}";
+                PlaybackTimeText = AppText.Format("Message152", (TimeSpan.FromMilliseconds(e.PositionMs)), (TimeSpan.FromMilliseconds(e.TotalDurationMs)));
             }
             finally
             {
@@ -913,7 +952,7 @@ public partial class MainViewModel : ObservableObject
     {
         Dispatch(() =>
         {
-            DraftSpeaker = $"{e.SpeakerLabel} [{e.OriginalLanguage}]";
+            DraftSpeaker = AppText.Format("Message153", (e.SpeakerLabel), (e.OriginalLanguage));
             DraftOriginalText = e.DraftOriginalText;
             DraftTranslatedText = e.DraftTranslatedText;
         });
@@ -936,8 +975,11 @@ public partial class MainViewModel : ObservableObject
     {
         Dispatch(async () =>
         {
-            StatusText = $"[{e.Status}] {e.Message}";
-            AddLog($"Job {e.MeetingId[..Math.Min(6, e.MeetingId.Length)]}: {e.Status} - {e.Message}");
+            StatusText = AppText.Format("Message154", (PresentationLabels.Status(e.Status)), AppText.TranslateMessage(e.Message));
+            ProcessingMessage = AppText.TranslateMessage(e.Message);
+            if (e.Status is MeetingStatus.Completed or MeetingStatus.Failed or MeetingStatus.NoSpeech or MeetingStatus.TranscriptReady or MeetingStatus.Recorded)
+                _pendingAnalysis.Remove(e.MeetingId);
+            AddLog(AppText.Format("Message155", (e.MeetingId[..Math.Min(6, e.MeetingId.Length)]), (e.Status), (e.Message)));
             await RefreshMeetingsAsync();
         });
     }
@@ -960,14 +1002,17 @@ public partial class MainViewModel : ObservableObject
 
     private async Task RefreshMeetingsAsync()
     {
-        var selectedId = SelectedMeeting?.Id;
+        int version = ++_meetingRefreshVersion;
         var list = await _repository.ListMeetingsAsync();
+        if (version != _meetingRefreshVersion) return;
+        var selectedId = SelectedMeeting?.Id;
         Meetings.Clear();
         foreach (var item in list)
             Meetings.Add(item);
 
         if (selectedId is not null)
             SelectedMeeting = Meetings.FirstOrDefault(m => m.Id == selectedId);
+        await RefreshOverviewAsync();
     }
 
     private static string SanitizeFileName(string name)

@@ -3,12 +3,18 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <UseWPF>true</UseWPF>
     <RootNamespace>MeetingAssistant.Tests</RootNamespace>
     <AssemblyName>MeetingAssistant.Tests</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\MeetingAssistant.Portable.Tests\PortableBehaviorTests.cs" Link="PortableBehaviorTests.cs" />
+    <Compile Include="..\MeetingAssistant.Portable.Tests\TestIsolation.cs" Link="TestIsolation.cs" />
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
     <ProjectReference Include="..\MeetingAssistant.Core\MeetingAssistant.Core.csproj" />
+    <ProjectReference Include="..\MeetingAssistant.Wpf\MeetingAssistant.Wpf.csproj" />
   </ItemGroup>
 
   <ItemGroup>

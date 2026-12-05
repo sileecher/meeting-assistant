@@ -664,7 +664,7 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
             check.Parameters.AddWithValue("$source", sourceSpeakerId);
             check.Parameters.AddWithValue("$target", targetSpeakerId);
             if (Convert.ToInt32(await check.ExecuteScalarAsync(ct).ConfigureAwait(false)) == 0)
-                throw new InvalidOperationException("Aynı toplantıdan etkin bir hedef konuşmacı seçin.");
+                throw new InvalidOperationException(AppText.Get("Message030"));
         }
 
         await using (var moveCmd = conn.CreateCommand())

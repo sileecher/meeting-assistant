@@ -14,9 +14,13 @@ public partial class SettingsWindow : Window
     public SettingsWindow(AppSettings settings, ISecretStore secretStore, AudioDeviceWatcher deviceWatcher)
     {
         InitializeComponent();
+        MaxHeight = SystemParameters.WorkArea.Height;
+        MaxWidth = SystemParameters.WorkArea.Width;
         _settings = settings;
         _secretStore = secretStore;
         _existingSecrets = secretStore.Load();
+        AiProviderLabel.Text = AppText.Format("Message202", (_settings.OpenAiReportModel));
+        StoragePathLabel.Text = _settings.RecordingsDirectory;
 
         SetKeyStatus(SonioxStatusLabel, !string.IsNullOrWhiteSpace(_existingSecrets.SonioxApiKey));
         SetKeyStatus(OpenAiStatusLabel, !string.IsNullOrWhiteSpace(_existingSecrets.OpenAiApiKey));
@@ -32,30 +36,47 @@ public partial class SettingsWindow : Window
 
         MinSpkSlider.Value = Math.Clamp(_settings.MinSpeakerTotalSec, 5, 15);
         MaxMinSlider.Value = Math.Clamp(_settings.MaxMeetingMinutes, 15, 120);
-        MinSpkValueText.Text = $"{MinSpkSlider.Value:F0} sn";
-        MaxMinValueText.Text = $"{MaxMinSlider.Value:F0} dk";
+        MinSpkValueText.Text = AppText.Format("Message203", (MinSpkSlider.Value));
+        MaxMinValueText.Text = AppText.Format("Message204", (MaxMinSlider.Value));
 
         LiveVadCheck.IsChecked = _settings.EnableLiveMicVadGate;
         HpfCheck.IsChecked = _settings.EnableOptionalHighPassFilter;
         AutoReportCheck.IsChecked = _settings.AutoGenerateReport;
+        Presentation.LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        AiProviderLabel.Text = AppText.Format("Message202", _settings.OpenAiReportModel);
+        SetKeyStatus(SonioxStatusLabel, !string.IsNullOrWhiteSpace(_existingSecrets.SonioxApiKey));
+        SetKeyStatus(OpenAiStatusLabel, !string.IsNullOrWhiteSpace(_existingSecrets.OpenAiApiKey));
+        MinSpkValueText.Text = AppText.Format("Message203", MinSpkSlider.Value);
+        MaxMinValueText.Text = AppText.Format("Message204", MaxMinSlider.Value);
+        MicComboBox.Items.Refresh();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        Presentation.LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+        base.OnClosed(e);
     }
 
     private static void SetKeyStatus(System.Windows.Controls.TextBlock label, bool hasKey)
     {
-        label.Text = hasKey ? "Kayıtlı ✓" : "Tanımlı değil";
+        label.Text = hasKey ? AppText.Get("Message205") : AppText.Get("Message206");
         label.Foreground = new SolidColorBrush(hasKey ? Color.FromRgb(34, 197, 94) : Color.FromRgb(245, 158, 11));
     }
 
     private void OnMinSpkSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (MinSpkValueText is not null)
-            MinSpkValueText.Text = $"{e.NewValue:F0} sn";
+            MinSpkValueText.Text = AppText.Format("Message207", (e.NewValue));
     }
 
     private void OnMaxMinSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (MaxMinValueText is not null)
-            MaxMinValueText.Text = $"{e.NewValue:F0} dk";
+            MaxMinValueText.Text = AppText.Format("Message208", (e.NewValue));
     }
 
     private void OnSaveClick(object sender, RoutedEventArgs e)

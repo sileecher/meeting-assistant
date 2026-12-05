@@ -7,7 +7,7 @@ public sealed record AudioDeviceChangeEvent(string Reason, string? DeviceId, Dat
 
 public sealed record AudioInputDeviceInfo(string DeviceId, string FriendlyName, bool IsDefault)
 {
-    public string Label => IsDefault ? $"{FriendlyName} (Varsayılan)" : FriendlyName;
+    public string Label => IsDefault ? AppText.Format("Message006", (FriendlyName)) : FriendlyName;
 }
 
 /// <summary>

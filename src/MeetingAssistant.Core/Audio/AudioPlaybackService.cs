@@ -35,7 +35,7 @@ public sealed class AudioPlaybackService : IDisposable
             StopAndUnloadInternal();
 
             if (!File.Exists(audioPath))
-                throw new FileNotFoundException("Oynatılacak ses dosyası bulunamadı.", audioPath);
+                throw new FileNotFoundException(AppText.Get("Message007"), audioPath);
 
             if (audioPath.EndsWith(".pcm", StringComparison.OrdinalIgnoreCase))
             {

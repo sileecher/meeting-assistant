@@ -62,7 +62,7 @@ public sealed class AppProcessEnumerator
 
                 var isBrowser = BrowserProcessNames.Contains(procName);
                 var warning = isBrowser
-                    ? "Tarayıcı seçildiğinde aynı profildeki diğer sekmelerin sesi de kayda girer; toplantıyı ayrı tarayıcı profilinde/örneğinde açmanız önerilir."
+                    ? AppText.Get("Message005")
                     : null;
 
                 results.Add(new AppTargetInfo(rootPid, procName, title, isBrowser, warning));

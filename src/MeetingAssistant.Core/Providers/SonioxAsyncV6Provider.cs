@@ -51,7 +51,7 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
         using var doc = JsonDocument.Parse(body);
         var fileId = doc.RootElement.GetProperty("id").GetString();
         if (string.IsNullOrWhiteSpace(fileId))
-            throw new InvalidOperationException("Soniox Files API did not return a valid file id.");
+            throw new InvalidOperationException(AppText.Get("Message063"));
 
         _logger.LogInformation("Uploaded audio to Soniox Files API: {FileId}", fileId);
         return fileId;
@@ -96,7 +96,7 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
         using var doc = JsonDocument.Parse(body);
         var jobId = doc.RootElement.GetProperty("id").GetString();
         if (string.IsNullOrWhiteSpace(jobId))
-            throw new InvalidOperationException("Soniox Transcriptions API did not return a job id.");
+            throw new InvalidOperationException(AppText.Get("Message064"));
 
         _logger.LogInformation("Started Soniox async job {JobId} for file {FileId}", jobId, externalFileId);
         return jobId;
@@ -122,7 +122,7 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
             "error" or "failed" => AsyncSttJobStatus.Failed,
             "processing" or "transcribing" or "downloading" => AsyncSttJobStatus.Processing,
             "queued" => AsyncSttJobStatus.Queued,
-            _ => throw new InvalidDataException($"Soniox tanınmayan iş durumu döndürdü: {rawStatus}.")
+            _ => throw new InvalidDataException(AppText.Format("Message065", (rawStatus)))
         };
 
         return new AsyncSttJobState(externalJobId, status, errorMessage);
@@ -158,7 +158,7 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
         var tokens = new List<AsyncSttToken>();
 
         if (!doc.RootElement.TryGetProperty("tokens", out var arr) || arr.ValueKind != JsonValueKind.Array)
-            throw new InvalidDataException("Soniox transkript yanıtında token dizisi yok.");
+            throw new InvalidDataException(AppText.Get("Message066"));
 
         foreach (var item in arr.EnumerateArray())
         {
@@ -183,7 +183,7 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
             ? fullText.GetString()
             : null;
         if (tokens.All(token => string.IsNullOrWhiteSpace(token.Text)) && !string.IsNullOrWhiteSpace(rawText))
-            throw new InvalidDataException("Soniox metin döndürdü, ancak kullanılabilir zaman damgalı token bulunamadı.");
+            throw new InvalidDataException(AppText.Get("Message067"));
         return new AsyncSttTranscriptResult(externalJobId, tokens, rawText);
     }
 
@@ -191,7 +191,7 @@ public sealed class SonioxAsyncV6Provider : IAsyncSttProvider
     {
         var apiKey = _secretStore.Load().SonioxApiKey;
         if (string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("Soniox API anahtarı yapılandırılmamış (SONIOX_API_KEY veya Ayarlar).");
+            throw new InvalidOperationException(AppText.Get("Message068"));
 
         var baseUrl = _settings.SonioxApiBaseUrl.TrimEnd('/');
         var req = new HttpRequestMessage(method, $"{baseUrl}{relativePath}");

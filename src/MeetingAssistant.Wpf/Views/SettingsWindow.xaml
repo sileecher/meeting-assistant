@@ -1,98 +1,74 @@
-<Window x:Class="MeetingAssistant.Wpf.Views.SettingsWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Ayarlar — Meeting Assistant"
-        Width="540" Height="560" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
-        Background="{StaticResource BgPrimary}" Foreground="{StaticResource TextPrimary}"
-        FontFamily="{StaticResource AppFont}">
-
-    <Grid Margin="18">
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:loc="clr-namespace:MeetingAssistant.Wpf.Presentation" Icon="/MeetingAssistant.Wpf;component/Assets/Branding/app.ico" Language="{Binding CultureName, Source={x:Static loc:LocalizationService.Instance}, ConverterCulture=en-US}" x:Class="MeetingAssistant.Wpf.Views.SettingsWindow" Title="{DynamicResource SettingsTitle}" Width="640" Height="700" MinWidth="500" MinHeight="480" WindowStartupLocation="CenterOwner" Background="{StaticResource BgPrimary}" Foreground="{StaticResource TextPrimary}" FontFamily="{StaticResource AppFont}" FontSize="14">
+    <Grid Margin="24">
         <Grid.RowDefinitions>
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-
-        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+        <DockPanel>
+            <Image Source="{StaticResource BrandLogo}" Width="32" Height="32" Margin="0,0,12,8"/>
+            <TextBlock Text="{DynamicResource UiAyarlar}" Style="{StaticResource PageHeading}"/>
+        </DockPanel>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <TextBlock Text="API Anahtarları (Windows DPAPI ile Şifreli Saklanır)"
-                           FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource AccentBlue}" Margin="0,0,0,8" />
-
-                <Border Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderSubtle}"
-                        BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,14">
+                <TextBlock Text="{DynamicResource UiSesVeKayt}" Style="{StaticResource SectionHeading}"/>
+                <Border Style="{StaticResource InformationCard}">
                     <StackPanel>
-                        <DockPanel Margin="0,0,0,4">
-                            <TextBlock Text="Soniox API Key (stt-rt-v6 &amp; stt-async-v6)" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                            <TextBlock x:Name="SonioxStatusLabel" DockPanel.Dock="Right" FontSize="11" />
-                        </DockPanel>
-                        <PasswordBox x:Name="SonioxKeyBox" Margin="0,0,0,10" />
-
-                        <DockPanel Margin="0,0,0,4">
-                            <TextBlock Text="OpenAI API Key (gpt-5.4-mini TR/EN Rapor)" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                            <TextBlock x:Name="OpenAiStatusLabel" DockPanel.Dock="Right" FontSize="11" />
-                        </DockPanel>
-                        <PasswordBox x:Name="OpenAiKeyBox" />
-                        <TextBlock Text="Not: Boş bırakırsanız mevcut kayıtlı anahtar korunur." Foreground="{StaticResource TextMuted}" FontSize="11" Margin="0,6,0,0" />
-                        <CheckBox x:Name="AutoReportCheck" Content="Transkript hazır olduğunda raporu otomatik üret"
-                                  ToolTip="Kapalıyken konuşmaları inceleyip ardından Analiz / Rapor düğmesini kullanabilirsiniz."
-                                  Margin="0,10,0,0" />
+                        <TextBlock Text="{DynamicResource UiMikrofon}"/>
+                        <ComboBox x:Name="MicComboBox" DisplayMemberPath="Label" AutomationProperties.Name="{DynamicResource UiMikrofon}"/>
+                        <TextBlock Text="{DynamicResource UiMikrofonKonusmacAd}"/>
+                        <TextBox x:Name="LocalNameBox" AutomationProperties.Name="{DynamicResource UiMikrofonKonusmacAd}"/>
+                        <TextBlock Text="{DynamicResource UiKaytSuresiSnr}"/>
+                        <TextBlock x:Name="MaxMinValueText" Style="{StaticResource SecondaryText}"/>
+                        <Slider x:Name="MaxMinSlider" Minimum="15" Maximum="120" TickFrequency="15" IsSnapToTickEnabled="True" ValueChanged="OnMaxMinSliderChanged" AutomationProperties.Name="{DynamicResource UiKaytSuresiSnr}"/>
                     </StackPanel>
                 </Border>
-
-                <TextBlock Text="Ses ve konuşmacı ayarları"
-                           FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource AccentBlue}" Margin="0,0,0,8" />
-
-                <Border Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderSubtle}"
-                        BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,14">
+                <TextBlock Text="{DynamicResource UiTranskripsiyon}" Style="{StaticResource SectionHeading}"/>
+                <Border Style="{StaticResource InformationCard}">
                     <StackPanel>
-                        <TextBlock Text="Mikrofon Aygıtı" Foreground="{StaticResource TextMuted}" FontSize="11" Margin="0,0,0,4" />
-                        <ComboBox x:Name="MicComboBox" DisplayMemberPath="Label" Height="30" Margin="0,0,0,10" />
-
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="12" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="Yerel Kullanıcı Adı (Mikrofon)" Foreground="{StaticResource TextMuted}" FontSize="11" Margin="0,0,0,4" />
-                                <TextBox x:Name="LocalNameBox" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Text="Tercih Edilen Canlı Dil" Foreground="{StaticResource TextMuted}" FontSize="11" Margin="0,0,0,4" />
-                                <ComboBox x:Name="PrefLangCombo" Height="30">
-                                    <ComboBoxItem Content="tr" />
-                                    <ComboBoxItem Content="en" />
-                                </ComboBox>
-                            </StackPanel>
-                        </Grid>
-
-                        <DockPanel Margin="0,0,0,4">
-                            <TextBlock Text="Kısa konuşmacıyı incelemeye işaretleme eşiği" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                            <TextBlock x:Name="MinSpkValueText" DockPanel.Dock="Right" Foreground="{StaticResource AccentBlue}" FontSize="11" />
-                        </DockPanel>
-                        <Slider x:Name="MinSpkSlider" Minimum="5" Maximum="15" TickFrequency="1" IsSnapToTickEnabled="True"
-                                ValueChanged="OnMinSpkSliderChanged" Margin="0,0,0,10" />
-
-                        <DockPanel Margin="0,0,0,4">
-                            <TextBlock Text="Maksimum Tek Kayıt Süresi (Dakika)" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                            <TextBlock x:Name="MaxMinValueText" DockPanel.Dock="Right" Foreground="{StaticResource AccentBlue}" FontSize="11" />
-                        </DockPanel>
-                        <Slider x:Name="MaxMinSlider" Minimum="15" Maximum="120" TickFrequency="15" IsSnapToTickEnabled="True"
-                                ValueChanged="OnMaxMinSliderChanged" Margin="0,0,0,10" />
-
-                        <CheckBox x:Name="LiveVadCheck" Content="Canlı altyazıda mikrofon sessizliğini atla (Silero VAD)"
-                                  Foreground="{StaticResource TextPrimary}" Margin="0,4,0,6" />
-                        <CheckBox x:Name="HpfCheck" Content="STT kopyasında 80 Hz altındaki uğultuyu azalt"
-                                  Foreground="{StaticResource TextPrimary}" />
+                        <TextBlock Text="{DynamicResource UiSonioxV6}" Style="{StaticResource CardHeading}"/>
+                        <TextBlock x:Name="SonioxStatusLabel"/>
+                        <TextBlock Text="{DynamicResource UiApiAnahtar}"/>
+                        <PasswordBox x:Name="SonioxKeyBox" AutomationProperties.Name="{DynamicResource UiSonioxApiAnahtar}"/>
+                        <TextBlock Text="{DynamicResource UiCanlCeviriDili}"/>
+                        <ComboBox x:Name="PrefLangCombo" AutomationProperties.Name="{DynamicResource UiCanlCeviriDili}">
+                            <ComboBoxItem Content="{DynamicResource UiTurkce}"/>
+                            <ComboBoxItem Content="{DynamicResource UiEnglish}"/>
+                        </ComboBox>
                     </StackPanel>
                 </Border>
+                <TextBlock Text="{DynamicResource UiAiAnalizi}" Style="{StaticResource SectionHeading}"/>
+                <Border Style="{StaticResource InformationCard}">
+                    <StackPanel>
+                        <TextBlock x:Name="AiProviderLabel" Style="{StaticResource CardHeading}"/>
+                        <TextBlock x:Name="OpenAiStatusLabel"/>
+                        <TextBlock Text="{DynamicResource UiApiAnahtar}"/>
+                        <PasswordBox x:Name="OpenAiKeyBox" AutomationProperties.Name="{DynamicResource UiOpenaiApiAnahtar}"/>
+                        <TextBlock Text="{DynamicResource UiAnahtarlarWindowsDpapiIleSifrelenirBosAlanMevcutAnahtarKorur}" Style="{StaticResource SecondaryText}"/>
+                        <CheckBox x:Name="AutoReportCheck" Content="{DynamicResource UiTranskriptHazrOldugundaRaporuOtomatikOlustur}"/>
+                    </StackPanel>
+                </Border>
+                <TextBlock Text="{DynamicResource UiDepolama}" Style="{StaticResource SectionHeading}"/>
+                <Border Style="{StaticResource InformationCard}">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource UiKaytlarBuBilgisayardaSaklanr}"/>
+                        <TextBlock x:Name="StoragePathLabel" Style="{StaticResource SecondaryText}"/>
+                    </StackPanel>
+                </Border>
+                <Expander Header="{DynamicResource UiGelismisAyarlar}" Margin="0,8,0,24">
+                    <StackPanel Margin="0,12">
+                        <TextBlock Text="{DynamicResource UiKsaKonusmacyIncelemeyeIsaretlemeEsigi}"/>
+                        <TextBlock x:Name="MinSpkValueText"/>
+                        <Slider x:Name="MinSpkSlider" Minimum="5" Maximum="15" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="OnMinSpkSliderChanged" AutomationProperties.Name="{DynamicResource UiKonusmacIncelemeEsigi}"/>
+                        <CheckBox x:Name="LiveVadCheck" Content="{DynamicResource UiCanlAltyazdaMikrofonSessizliginiAtlaSileroVad}"/>
+                        <CheckBox x:Name="HpfCheck" Content="{DynamicResource UiTranskripsiyonKopyasnda80HzAltndakiUgultuyuAzalt}"/>
+                    </StackPanel>
+                </Expander>
             </StackPanel>
         </ScrollViewer>
-
-        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button Content="İptal" Width="90" Margin="0,0,8,0" Click="OnCancelClick" />
-            <Button Content="Kaydet" Width="110" Background="{StaticResource AccentBlueDark}"
-                    BorderThickness="0" FontWeight="SemiBold" Click="OnSaveClick" />
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button Content="{DynamicResource UiIptal}" Click="OnCancelClick" IsCancel="True"/>
+            <Button Content="{DynamicResource UiKaydet}" Style="{StaticResource PrimaryButton}" Click="OnSaveClick" IsDefault="True"/>
         </StackPanel>
     </Grid>
 </Window>
