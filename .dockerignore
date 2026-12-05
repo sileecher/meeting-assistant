@@ -28,3 +28,6 @@
 !src/MeetingAssistant.Portable.Tests/*.cs
 !src/MeetingAssistant.Portable.Tests/*.csproj
 !src/MeetingAssistant.Portable.Tests/packages.lock.json
+
+!src/MeetingAssistant.Core/Audio/
+!src/MeetingAssistant.Core/Audio/AudioIntegrity.cs

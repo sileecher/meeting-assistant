@@ -7,6 +7,7 @@
   </PropertyGroup>
   <!-- Compile the actual portable production files; no second implementation or Windows project reference. -->
   <ItemGroup>
+    <Compile Include="../MeetingAssistant.Core/Audio/AudioIntegrity.cs" Link="Production/AudioIntegrity.cs" />
     <Compile Include="../MeetingAssistant.Core/Analysis/*.cs" Link="Production/Analysis/%(Filename)%(Extension)" />
     <Compile Include="../MeetingAssistant.Core/Models/*.cs" Link="Production/Models/%(Filename)%(Extension)" />
     <Compile Include="../MeetingAssistant.Core/Config/AppSettings.cs" Link="Production/AppSettings.cs" />

@@ -242,7 +242,7 @@
   "UiSozlukTerimleriVirgulleAyrn": "Sözlük terimleri (virgülle ayırın)",
   "UiCanlCeviriVeAltyaz": "Canlı çeviri ve altyazı",
   "UiHibritOdaMikrofonuBirdenFazlaKisiKullanyor": "Hibrit oda: mikrofonu birden fazla kişi kullanıyor",
-  "UiKaydaBaslamadanOnceTumKatlmclarnOnaynAlnTranskripsiyonIcinSesSon": "Kayda başlamadan önce tüm katılımcıların onayını alın. Transkripsiyon için ses Soniox'a, rapor için seçilen metin OpenAI'a gönderilir.",
+  "UiKaydaBaslamadanOnceTumKatlmclarnOnaynAlnTranskripsiyonIcinSesSon": "Kayıttan önce tüm katılımcıların onayını alın. Ses transkripsiyon için Soniox'a; dahil edilen transkript metni yalnızca analiz seçildiğinde OpenAI'a gönderilir.",
   "UiKaydBaslat": "Kaydı Başlat",
   "UiAktifToplant": "Aktif toplantı",
   "UiKaytYaplyor": "Kayıt yapılıyor",
@@ -347,5 +347,17 @@
   "ConnectionConnecting": "Bağlanıyor",
   "ConnectionConnected": "Bağlandı",
   "ConnectionReconnecting": "Yeniden bağlanıyor",
-  "ConnectionFaulted": "Bağlantı başarısız"
+  "ConnectionFaulted": "Bağlantı başarısız",
+  "Recording.Recovered": "Kesintiye uğrayan işlem yerel olarak kurtarıldı. Sesi inceleyip işleme devam etmek için analiz işlemini kullanın.",
+  "Recording.InvalidAudio": "Ses doğrulanamadı: dosya eksik, geçersiz veya başka bir toplantıya ait.",
+  "Recording.EmptyAudio": "Kayıt ses örneği içermiyor.",
+  "Recording.Unsupported": "Desteklenmeyen ses biçimi. Windows kodeği yüklü PCM/float WAV, MP3, M4A veya MP4 seçin.",
+  "Recording.Interrupted": "Kayıt kesintiye uğradı. Mevcut ses korunuyor; seçili aygıtı veya uygulamayı kontrol edin.",
+  "Recording.StartFailed": "Kayıt başlatılamadı. Mikrofon erişimini, seçili uygulamayı ve boş disk alanını kontrol edin. Kurtarılabilir ses yerel olarak saklanır.",
+  "Recording.StopFailed": "Kayıt sonlandırılamadı. Depolama erişimini kontrol edip Durdur işlemini yeniden deneyin. Mevcut ses kurtarma için yerel olarak saklanır.",
+  "Recording.ProviderPolicy": "Soniox anahtarı yapılandırılmışsa, kaydı durdurunca veya doğrulanmış ses aktarılınca toplu transkripsiyon otomatik başlar. Canlı altyazı etkinse Soniox kullanır. OpenAI yalnızca analiz seçildiğinde çalışır. Yeniden başlatma kurtarması sağlayıcı isteği göndermez.",
+  "Recording.MicrophoneUnavailable": "Seçili mikrofon kullanılamıyor veya başlatılamadı. Bağlantısını ve mikrofon izinlerini kontrol edin.",
+  "Recording.TargetUnavailable": "Seçili uygulama kullanılamıyor. Kayıttan önce çalışan bir uygulama seçin.",
+  "Recording.DiskFull": "Sesi kaydetmek için disk alanı yetersiz. Yer açıp yeniden deneyin; mevcut ses korunur.",
+  "Recording.FileCreationFailed": "Ses dosyası oluşturulamadı. Depolama izinlerini ve boş disk alanını kontrol edin."
 }

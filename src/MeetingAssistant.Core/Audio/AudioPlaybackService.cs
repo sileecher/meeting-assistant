@@ -37,32 +37,40 @@ public sealed class AudioPlaybackService : IDisposable
             if (!File.Exists(audioPath))
                 throw new FileNotFoundException(AppText.Get("Message007"), audioPath);
 
-            if (audioPath.EndsWith(".pcm", StringComparison.OrdinalIgnoreCase))
+            try
             {
-                var metaPath = Path.ChangeExtension(audioPath, ".meta.json");
-                var format = new WaveFormat(16000, 16, 1);
-                if (File.Exists(metaPath))
+                if (audioPath.EndsWith(".pcm", StringComparison.OrdinalIgnoreCase))
                 {
-                    var meta = JsonSerializer.Deserialize<PcmTrackMeta>(File.ReadAllText(metaPath));
-                    if (meta is not null)
-                        format = new WaveFormat(meta.SampleRate, meta.BitsPerSample, meta.Channels);
+                    var metaPath = Path.ChangeExtension(audioPath, ".meta.json");
+                    var format = new WaveFormat(16000, 16, 1);
+                    if (File.Exists(metaPath))
+                    {
+                        var meta = JsonSerializer.Deserialize<PcmTrackMeta>(File.ReadAllText(metaPath));
+                        if (meta is not null)
+                            format = new WaveFormat(meta.SampleRate, meta.BitsPerSample, meta.Channels);
+                    }
+                    _rawPcmStream = File.OpenRead(audioPath);
+                    _reader = new RawSourceWaveStream(_rawPcmStream, format);
                 }
-                _rawPcmStream = File.OpenRead(audioPath);
-                _reader = new RawSourceWaveStream(_rawPcmStream, format);
-            }
-            else if (audioPath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
-            {
-                _reader = new WaveFileReader(audioPath);
-            }
-            else
-            {
-                _reader = new MediaFoundationReader(audioPath);
-            }
+                else if (audioPath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
+                {
+                    _reader = new WaveFileReader(audioPath);
+                }
+                else
+                {
+                    _reader = new MediaFoundationReader(audioPath);
+                }
 
-            _output = new WasapiOut();
-            _output.Init(_reader);
-            _output.PlaybackStopped += OnPlaybackStopped;
-            _loadedPath = audioPath;
+                _output = new WasapiOut();
+                _output.Init(_reader);
+                _output.PlaybackStopped += OnPlaybackStopped;
+                _loadedPath = audioPath;
+            }
+            catch
+            {
+                StopAndUnloadInternal();
+                throw;
+            }
         }
 
         PositionUpdated?.Invoke(this, new PlaybackPositionEvent(0, TotalDurationMs, false));

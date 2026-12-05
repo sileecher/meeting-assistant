@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -11,6 +12,7 @@ public static class AppText
     private static readonly IReadOnlyDictionary<string, string> Turkish = Read("tr-TR");
     private static readonly IReadOnlyDictionary<string, string> English = Read("en-US");
     private static string _language = DefaultLanguage;
+    private static readonly ConcurrentDictionary<string, Regex> MessagePatterns = new();
     public static string Language => Volatile.Read(ref _language);
     public static CultureInfo Culture => CultureInfo.GetCultureInfo(Language);
     public static string Normalize(string? language) => language is "en-US" ? "en-US" : DefaultLanguage;
@@ -33,20 +35,35 @@ public static class AppText
     public static string TranslateMessage(string? message)
     {
         if (string.IsNullOrEmpty(message)) return message ?? "";
+        // Large external diagnostics are content, not application message envelopes.
+        if (message.Length > 8192) return message;
         foreach (var source in new[] { Turkish, English })
         {
             foreach (var pair in source.OrderByDescending(p => Regex.Replace(p.Value, @"\{\d+(?::[^}]+)?\}", "").Length))
             {
-                if (!pair.Key.StartsWith("Message", StringComparison.Ordinal) && pair.Key is not ("LiveConnectionState" or "LiveConnectionError" or "SonioxError")) continue;
+                if (!pair.Key.StartsWith("Message", StringComparison.Ordinal) && !pair.Key.StartsWith("Recording.", StringComparison.Ordinal) && pair.Key is not ("LiveConnectionState" or "LiveConnectionError" or "SonioxError")) continue;
                 if (pair.Value == message) return Get(pair.Key);
                 if (!pair.Value.Contains('{')) continue;
+                int firstPlaceholder = pair.Value.IndexOf('{');
+                if (firstPlaceholder > 0 && !message.StartsWith(pair.Value[..firstPlaceholder], StringComparison.Ordinal)) continue;
                 var placeholders = Regex.Matches(pair.Value, @"\{(\d+)(?::[^}]+)?\}");
                 if (placeholders.Count == 0) continue;
                 if (!Regex.Replace(pair.Value, @"\{\d+(?::[^}]+)?\}", "").Any(char.IsLetter)) continue;
                 var pattern = Regex.Escape(pair.Value);
                 foreach (Match placeholder in placeholders)
                     pattern = pattern.Replace(Regex.Escape(placeholder.Value), $"(?<p{placeholder.Groups[1].Value}>.*?)", StringComparison.Ordinal);
-                var match = Regex.Match(message, "\\A" + pattern + "\\z", RegexOptions.Singleline | RegexOptions.NonBacktracking, TimeSpan.FromMilliseconds(100));
+                Match match;
+                try
+                {
+                    var matcher = MessagePatterns.GetOrAdd(pattern, p => new Regex("\\A" + p + "\\z",
+                        RegexOptions.Singleline | RegexOptions.NonBacktracking, TimeSpan.FromMilliseconds(100)));
+                    match = matcher.Match(message);
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    // A diagnostic must never interrupt language switching or an active recording.
+                    continue;
+                }
                 if (!match.Success) continue;
                 return Regex.Replace(Get(pair.Key), @"\{(\d+)(?::[^}]+)?\}", m =>
                 {

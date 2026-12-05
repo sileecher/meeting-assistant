@@ -1,6 +1,6 @@
 # Current State Audit
 
-Baseline audit date: 5 December 2026. The Sprint 1.1 addendum below is the current
+Baseline audit date: 5 December 2026. The Sprint 2 addendum below is the current
 implementation update; the earlier documentation-only scope/results are historical.
 
 Historical scope: repository inspection, existing Release build
@@ -323,3 +323,53 @@ See [the implementation report](SPRINT_1_1_IMPLEMENTATION_REPORT.md),
 Sprint 1.1 also fixes redirected-data settings persistence: LoadOrDefault retains
 the discovery file path, so language changes survive restart without moving data
 or resetting provider options. The temporary-file test covers this edge case.
+
+## Sprint 2 current-state addendum
+
+The initial Sprint 2 rerun confirmed 32 native Windows and 10 portable passing
+executions. Requirements remain 79 FR / 35 NFR. The current implementation fixes
+writer completion races, partially initialized COM/device cleanup, source-loss
+handling, safe stop/persistence retry, input integrity and provider authorization.
+No schema migration or replacement service was introduced. See the
+[Sprint 2 report](SPRINT_2_IMPLEMENTATION_REPORT.md) for exact changes and commands.
+
+Current results: 58 native Windows + 20 portable passing executions; 20 shared
+cases run in both assemblies (78 executions, 58 distinct native-suite scenarios).
+Release build has zero warnings/errors and framework-dependent Release publish
+succeeds. The published apphost hash matches the Release build. Catalogs contain
+361 matching nonempty keys per language, retaining all 349 original keys. Branding
+assets and all seven embedded icon payloads pass existing regression tests.
+
+FR-069 now requires explicit analysis: AutoGenerateReport remains readable for old
+settings but cannot trigger OpenAI. Startup recovery is local-only and calls neither
+provider, including remote cleanup. Batch Soniox remains automatic after validated
+normal stop/import with configured credentials and visible policy text; optional
+configured live Soniox remains available. Interrupted capture preserves audio for
+review and explicit retry. Existing valid reports/transcripts are retained.
+
+Current status totals: 32 VERIFIED, 28 IMPLEMENTED / UNVERIFIED, 47 PARTIAL,
+six NOT IMPLEMENTED and one BLOCKED (114). FR-004 moves to PARTIAL with engine
+cleanup tests but manual WPF close timing open. FR-069 and NFR-016 gain narrowly
+scoped controlled-provider authorization/concurrency evidence. Hardware requirements
+are not upgraded from simulated capture. Earlier automatic-recovery/analysis policy
+and next-S2 recommendations in historical sections are superseded by this addendum.
+
+No foreground GUI, audio recording, live provider request, production database
+verification, Docker restart, unrelated process termination or commit/push occurred.
+Docker CLI still reports an unavailable desktop-linux engine pipe; Compose config
+passes. Physical source isolation, drift/duration/meters, unplug/target exit, native
+close/restart, codec matrix, audible playback and Linux execution remain pending.
+Sprint 3 implementation readiness is conditional; full hardware readiness is unverified.
+
+A repeated final run exposed an intermittent localization message-matcher timeout.
+Sprint 2 now caches/prefix-filters regex patterns, leaves oversized diagnostics
+unchanged and treats timeout as an unmatched envelope so language switching cannot
+throw into capture/navigation. The corrected suite and large-diagnostic culture
+assertions are included in the final evidence, with the intermediate failure
+disclosed in the Sprint 2 report.
+
+Final Sprint 2 review corrected microphone-only capture retaining an unrelated
+setup application target. The new synthetic process-watch regression passes;
+current native count is 58, portable remains 20. Final review/publication details,
+branch discrepancy, security scope and future Sprint 4A overlap are recorded in
+SPRINT_2_IMPLEMENTATION_REPORT.md. Hardware acceptance remains pending.

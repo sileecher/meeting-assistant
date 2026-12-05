@@ -21,7 +21,7 @@ provider, database or agent infrastructure is introduced.
 
 All MUST requirements are release gates. SHOULD/COULD work follows the critical
 path. Already implemented optional live translation, overlay, room mode, glossary,
-WAV export and automatic reporting are preserved and documented; they do not
+WAV export are preserved and documented; legacy automatic reporting is superseded by explicit analysis authorization; they do not
 justify delaying the mandatory workflow or silently increasing cost. Full text
 editing (FR-031) is an optional improvement, not a prerequisite for transcript
 review. New task completion, meeting deletion, storage relocation and automatic
@@ -83,7 +83,7 @@ speaker identity are not promised MVP deliverables.
 | Field | Plan and acceptance boundary |
 |---|---|
 | Objective | Stabilize the real recording/import lifecycle and prove recoverable local audio before paid processing. |
-| Current implementation status | Setup validation, source selection, real meter wiring, stopwatch, import, safe close, PCM and recovery implementations exist. Synthetic tests pass; device-level workflow is unverified. |
+| Current implementation status | Sprint 2 code and automated lifecycle/integrity/provider-isolation regression work delivered. Real audio, drift, window-close timing and hardware playback remain unverified. See docs/SPRINT_2_IMPLEMENTATION_REPORT.md. |
 | Reuse | WasapiDualCaptureEngine, three capturers, process enumeration/COM, device watcher, CrashSafePcmWriter, Media Foundation encoder, Start/Stop/Import commands. |
 | Remaining implementation tasks | Mandatory: execute M02-M04/M07; verify microphone/process/system/dual audio, source fallback disclosure, real duration/levels, concurrent-start rejection, stop/close during startup and shutdown, errors/disk pressure, import formats and restart. Fix observed defects in place. |
 | Related FR identifiers | FR-004-FR-007, FR-014-FR-022. |
@@ -119,7 +119,7 @@ speaker identity are not promised MVP deliverables.
 | Objective | Make the existing OpenAI report path bounded, measurable, cached and grounded. |
 | Current implementation status | One bilingual structured request, input filtering, quote validation, model/input reuse and pending-job guards exist. Token budgets/counting, returned usage/cost persistence and oversized-input handling are absent; prompt/schema cache identity is partial. |
 | Reuse | IReportProvider/OpenAiGpt54MiniProvider, ReportGenerationRequest, BilingualMeetingReport, ReportValidator, saved report versions and JobOrchestrator. |
-| Remaining implementation tasks | Mandatory: M12/M19/M20; add configurable preflight/input/output limits; verify model-supported output parameter; persist returned usage; version prompt/schema/preprocessing in cache identity and stale policy; test concurrent/zero-call UI paths; resolve AutoGenerateReport=true and startup-recovery billing consent; verify HTTP errors and one-request normal reports. Add bounded oversize policy, not ordinary-input chunking. |
+| Remaining implementation tasks | Mandatory: M12/M19/M20; add configurable preflight/input/output limits; verify model-supported output parameter; persist returned usage; version prompt/schema/preprocessing in cache identity and stale policy; test concurrent/zero-call UI paths; preserve Sprint 2 explicit-analysis and local-only recovery safeguards; verify HTTP errors and one-request normal reports. Add bounded oversize policy, not ordinary-input chunking. |
 | Related FR identifiers | FR-039-FR-051, FR-069. |
 | Related NFR identifiers | NFR-013-NFR-017, NFR-019, NFR-023, NFR-024. |
 | Dependencies | S3 canonical transcript/evidence IDs; B02 authorized OpenAI model access and small measured evaluation budget; requirements' proposed budget values are validated before release. |
@@ -127,7 +127,7 @@ speaker identity are not promised MVP deliverables.
 | Acceptance criteria | Ordinary transcript uses one successful request for all sections; unchanged full identity uses zero; UI-only actions use zero; duplicate pending submissions use at most one; budgets reject oversize input before sending; failures retain transcript. |
 | Required tests | T05/T09/T11/T13/T19 plus M12/M19/M20, including request counts, model/prompt changes, exact quotation failures, missing assignee/date, refusal/truncation, malformed response and a live usage-recorded evaluation. |
 | Definition of done | Mandatory controls and tests pass, actual returned token usage is recorded for an authorized sample, estimate/actual costs are distinct and unresolved semantic errors remain visibly drafts. |
-| Known blockers | B02; input context/output compatibility, current pricing and token consumption are not verified by this audit. Automatic/recovery policy needs an explicit product decision before code changes. |
+| Known blockers | B02; input context/output compatibility, current pricing and token consumption are not verified by this audit. Sprint 2 requires explicit analysis; token/model/live-service acceptance remains open. |
 
 ## Sprint 5 - Reporting, History, Tasks and Settings
 
@@ -173,12 +173,23 @@ this does not remove S2-S4 live acceptance gates. Book suitable test access duri
 S0; lack of credentials must not cause an unplanned provider migration.
 
 Sprint 1.1 preserves the S0-S6 sequence and does not restart it. Track its remaining Docker/shell checks with the existing Sprint 1 keyboard/scaling/usability gaps.
-The recommended next production implementation sprint is **S2 recording/lifecycle
-stabilization**, driven by observed tests, since shell/design foundations already
-exist. Arrange B01/B02 access in parallel as an organizational dependency; no
+Sprint 2 implementation is delivered with hardware acceptance pending. Sprint 3 is conditionally ready for implementation work; its real-device/live-provider acceptance depends on the open Sprint 2 manual gates. Arrange B01/B02 access in parallel as an organizational dependency; no
 parallel-agent execution is required or implied.
 
 If 18 December remains the deadline and capacity is insufficient, first defer
 SHOULD/COULD improvements and leave their status explicit. Do not remove validation,
 privacy, token budgets, stable evidence, persistence, safe recording or provider
 error handling to create an apparently finished demonstration.
+
+## Sprint 2 delivery gate
+
+See [Sprint 2 implementation report](docs/SPRINT_2_IMPLEMENTATION_REPORT.md).
+Existing FR-069 now requires explicit analysis authorization; no automatic OpenAI
+request is allowed after transcription or recovery. Soniox batch remains automatic
+on validated stop/import with configured access and visible disclosure. Recovery
+is local-only; explicit retry preserves cached results. Native/portable fixtures
+and Release publish verify implementation, not hardware or live service quality.
+Conditional GO for Sprint 3 implementation only; no unconditional verified GO until
+microphone/application/dual capture, real stop/close/restart, meters/timing, codec
+matrix and audible playback pass. Docker execution remains pending without a
+separate corrective sprint. No Sprint 3 implementation was undertaken here.

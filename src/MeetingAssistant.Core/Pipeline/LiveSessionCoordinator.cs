@@ -47,6 +47,9 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
     private string? _meetingId;
     private bool _localMultiSpeaker;
     private int _seqCounter;
+    private readonly object _pendingLock = new();
+    private readonly HashSet<Task> _pendingCommits = new();
+    private bool _acceptTokens;
 
     public event EventHandler<LiveCaptionDraftEvent>? DraftUpdated;
     public event EventHandler<LiveCaptionFinalEvent>? FinalCommitted;
@@ -72,6 +75,7 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
         CancellationToken ct = default)
     {
         _meetingId = meeting.Id;
+        lock (_pendingLock) _acceptTokens = true;
         _localMultiSpeaker = meeting.LocalMultiSpeaker;
         _seqCounter = 0;
         _speakers.Clear();
@@ -229,12 +233,23 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
             DraftUpdated?.Invoke(this, draftToEmit);
 
         if (toCommit is not null)
-            _ = PersistAndEmitFinalAsync(toCommit);
+        {
+            lock (_pendingLock)
+            {
+                if (!_acceptTokens || _meetingId is null) return;
+                var task = PersistAndEmitFinalAsync(toCommit, _meetingId);
+                _pendingCommits.Add(task);
+                _ = task.ContinueWith(completed =>
+                {
+                    lock (_pendingLock) _pendingCommits.Remove(completed);
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+        }
     }
 
-    private async Task PersistAndEmitFinalAsync(CommittedDraft committed)
+    private async Task PersistAndEmitFinalAsync(CommittedDraft committed, string meetingId)
     {
-        if (string.IsNullOrWhiteSpace(_meetingId) || string.IsNullOrWhiteSpace(committed.OriginalText))
+        if (string.IsNullOrWhiteSpace(meetingId) || string.IsNullOrWhiteSpace(committed.OriginalText))
             return;
 
         try
@@ -247,7 +262,7 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
             var speaker = _speakers.GetOrAdd(speakerKey, _ => new SpeakerRecord
             {
                 Id = Guid.NewGuid().ToString("N"),
-                MeetingId = _meetingId,
+                MeetingId = meetingId,
                 SourceChannel = committed.Channel,
                 RawLabel = rawLabel,
                 DisplayName = ResolveDisplaySpeakerName(committed.Channel, committed.RawSpeaker)
@@ -258,7 +273,7 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
 
             var seg = new TranscriptSegment
             {
-                MeetingId = _meetingId,
+                MeetingId = meetingId,
                 SpeakerId = speaker.Id,
                 SourceMode = TranscriptSourceMode.Realtime,
                 SeqNo = Interlocked.Increment(ref _seqCounter),
@@ -310,13 +325,20 @@ public sealed class LiveSessionCoordinator : IAsyncDisposable
 
     public async Task StopAsync()
     {
+        lock (_pendingLock) _acceptTokens = false;
         foreach (var (_, client) in _streams)
         {
             client.TokenBatchReceived -= OnTokenBatchReceived;
-            await client.DisconnectAsync().ConfigureAwait(false);
-            await client.DisposeAsync().ConfigureAwait(false);
+            try { await client.DisconnectAsync().ConfigureAwait(false); }
+            catch (Exception ex) { _logger.LogWarning(ex, "Live disconnect failed"); }
+            try { await client.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception ex) { _logger.LogWarning(ex, "Live stream disposal failed"); }
         }
         _streams.Clear();
+        Task[] pending;
+        lock (_pendingLock) pending = _pendingCommits.ToArray();
+        await Task.WhenAll(pending).ConfigureAwait(false);
+        _meetingId = null;
         _localMicVadGate?.Reset();
     }
 

@@ -242,7 +242,7 @@
   "UiSozlukTerimleriVirgulleAyrn": "Glossary terms (comma-separated)",
   "UiCanlCeviriVeAltyaz": "Live translation and captions",
   "UiHibritOdaMikrofonuBirdenFazlaKisiKullanyor": "Hybrid room: several people share the microphone",
-  "UiKaydaBaslamadanOnceTumKatlmclarnOnaynAlnTranskripsiyonIcinSesSon": "Obtain all participants' consent before recording. Audio is sent to Soniox for transcription; included text is sent to OpenAI for reports.",
+  "UiKaydaBaslamadanOnceTumKatlmclarnOnaynAlnTranskripsiyonIcinSesSon": "Obtain consent from all participants before recording. Audio is sent to Soniox for transcription; included transcript text is sent to OpenAI only when you choose analysis.",
   "UiKaydBaslat": "Start recording",
   "UiAktifToplant": "Active meeting",
   "UiKaytYaplyor": "Recording",
@@ -347,5 +347,17 @@
   "ConnectionConnecting": "Connecting",
   "ConnectionConnected": "Connected",
   "ConnectionReconnecting": "Reconnecting",
-  "ConnectionFaulted": "Connection failed"
+  "ConnectionFaulted": "Connection failed",
+  "Recording.Recovered": "Interrupted work was recovered locally. Review the audio and use the analysis action to resume processing.",
+  "Recording.InvalidAudio": "Audio validation failed: the file is incomplete, invalid, or belongs to another meeting.",
+  "Recording.EmptyAudio": "The recording contains no audio samples.",
+  "Recording.Unsupported": "Unsupported audio format. Select PCM/float WAV, MP3, M4A or MP4 with an installed Windows codec.",
+  "Recording.Interrupted": "Recording was interrupted. Available audio is being preserved; check the selected device or application.",
+  "Recording.StartFailed": "Recording could not start. Check microphone access, the selected application and available disk space. Any recoverable audio remains stored locally.",
+  "Recording.StopFailed": "Recording finalization failed. Retry Stop after checking storage access. Available audio remains stored locally for recovery.",
+  "Recording.ProviderPolicy": "With a Soniox key configured, stopping or importing validated audio starts batch transcription automatically. Live captions use Soniox when enabled. OpenAI runs only when you choose analysis. Restart recovery sends no provider requests.",
+  "Recording.MicrophoneUnavailable": "The selected microphone is unavailable or could not initialize. Check its connection and microphone permissions.",
+  "Recording.TargetUnavailable": "The selected application is unavailable. Select a running application before recording.",
+  "Recording.DiskFull": "Insufficient disk space to save audio. Free space and retry; existing audio is preserved.",
+  "Recording.FileCreationFailed": "The audio file could not be created. Check storage permissions and available disk space."
 }

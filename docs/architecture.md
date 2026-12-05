@@ -99,15 +99,15 @@ the capture engine lifecycle semaphore prevent simultaneous sessions by design.
 stateDiagram-v2
     [*] --> Setup
     Setup --> Live: validate and start capture
-    Live --> Recorded: safe stop without transcription access
-    Live --> Encoding: safe stop with Soniox access
+    Live --> Recorded: finalized validated local audio
+    Recorded --> Encoding: automatic batch with configured Soniox access
     Recorded --> Encoding: supported explicit analysis request
     Encoding --> Transcribing: prepare and submit tracks
     Transcribing --> TranscriptReady: save canonical final speech
     Transcribing --> NoSpeech: no reportable speech
     Encoding --> Failed: audio/transcription failure
     Transcribing --> Failed: transcription failure
-    TranscriptReady --> Summarizing: explicit or existing automatic analysis
+    TranscriptReady --> Summarizing: explicit analysis action only
     Summarizing --> Completed: save validated draft
     Summarizing --> TranscriptReady: report error, retain transcript
     Completed --> Summarizing: changed input/model and requested analysis
@@ -116,11 +116,11 @@ stateDiagram-v2
 ```
 
 Names match MeetingStatus. Imports normalize media before creating a record,
-then use Recorded or Transcribing according to Soniox access; they skip Live.
+then persist Recorded; configured Soniox access queues batch processing. They skip Live.
 TranscriptReady may mean manual analysis mode, absent OpenAI access, or a report
 error. NoSpeech is terminal for ordinary UI analysis. Recovery scans Live,
 Encoding, Transcribing, Summarizing and records with pending cleanup of locally
-saved channel results. Recovery can reach billable analysis under current policy.
+saved channel results. Recovery is local-only and never queues provider work.
 
 ## Audio capture and media - current
 
@@ -128,14 +128,14 @@ WasapiDualCaptureEngine coordinates IAudioTrackCapturer implementations:
 MicrophoneTrackCapturer, ProcessLoopbackTrackCapturer and SystemLoopbackTrackCapturer.
 ProcessLoopbackNative contains Windows Core Audio COM interop. AppProcessEnumerator
 resolves root process trees; its process-loopback capability threshold is build
-20348. Older builds use the enabled system-audio fallback with a warning. This
+20348. Older builds fail safely by default; system-audio fallback is available only through an explicit capture option and emits a warning. This
 is not isolated application capture. Browser process capture may include other
 tabs and the UI warns about this scope.
 
 Setup maps to MicOnly, LoopbackOnly and DualLoopbackAndMic. MicOnly uses channel
 Single; dual capture separates RemoteLoopback/LocalMic. Chunks are normalized to
 16 kHz, 16-bit mono PCM with timing metadata. Captured RMS levels and byte counts
-drive health events; process/device changes attempt recovery.
+drive health events; capture faults, target exit and relevant device changes request safe stop without selecting another process/device.
 
 CrashSafePcmWriter queues work off audio callbacks using a bounded 512-chunk
 channel, periodically flushes, fills timing gaps and stores metadata. TryEnqueue
@@ -279,11 +279,13 @@ not part of the cache identity. UI IsReportStale compares input fingerprint only
 not model. Only the latest report is considered; returning to older input cannot
 reuse a matching non-latest version under current policy.
 
-AutoGenerateReport defaults to true; the explicit analysis command requests reports
-as well. Startup recovery can reach analysis. Opening a meeting/report, changing
-tabs, searching, switching report language, resizing or exporting stored results
-introduces no new analysis. Sprint 4 must reconcile automatic/recovery cost consent
-without silently removing this existing optional feature.
+OpenAI generation requires requestReport=true from the explicit analysis action.
+The legacy AutoGenerateReport JSON value remains readable but is ignored by the
+pipeline; its obsolete Settings toggle is hidden. Startup recovery never queues
+Soniox or OpenAI work. Ordinary stop/import still queues validated Soniox batch
+transcription when a key is configured, disclosed on Home and setup. Configured
+optional Soniox live captions remain available. Stored report reuse, navigation,
+playback, export and language switching add no provider calls.
 
 ## 5. Local persistence and report retrieval - current
 
@@ -393,7 +395,7 @@ MeetingAssistant.Portable.Tests targets net10.0 and links a deliberately limited
 set of actual production source files: domain models, settings, localization,
 provider interfaces, post-processing, validator, exporter and SQLite repository.
 It is a test assembly, not a new backend or parallel business implementation.
-It does not reference the Windows production project or compile WPF, audio,
+It does not reference the Windows production project or compile WPF, capture,
 Media Foundation, DPAPI or network provider implementations. Native tests also
 execute the ten shared portable cases against the real Core assembly.
 
@@ -406,3 +408,36 @@ WPF and WASAPI remain native Windows operations. Docker client and Compose valid
 work, but the Linux engine is unavailable, so no successful Linux build/run is claimed.
 See [branding](BRANDING.md), [localization](LOCALIZATION.md), [Docker](DOCKER.md)
 and [the implementation report](SPRINT_1_1_IMPLEMENTATION_REPORT.md) for evidence.
+
+## Sprint 2 lifecycle and integrity details
+
+The capture semaphore serializes start, stop and disposal; the ViewModel also
+serializes capture initialization/live startup against stop and metadata finalization.
+Pending stop blocks setup/import. A finalized session result remains available for
+retry when persistence fails; the stop action remains accessible and close waits.
+The UI duration reads the engine session clock. Capture RMS/byte counters remain
+the only meter source; language/navigation changes do not restart capture.
+
+Stop detaches capture callbacks, stops/releases capturers, completes all writer
+channels, waits for every queued sample and file-handle closure, then returns
+track metadata. Concurrent CompleteAsync callers all await the writer task. PCM
+uses CreateNew, sidecars are replaced atomically, and AAC is finalized to a temporary
+file and moved without overwriting an existing destination. Initialization failure
+releases partially allocated COM/device resources and retains usable local samples.
+Writer failures trigger interruption; source loss never silently selects a new source.
+
+AudioIntegrity checks bounded RIFF/WAVE chunks and PCM/float header consistency,
+nonempty aligned samples, sidecar metadata and meeting-directory association.
+Media Foundation fully decodes supported encoded media locally before upload;
+format support depends on installed codecs. Silence is valid. Unsupported/empty/
+invalid/missing/inaccessible files fail before provider submission. WAV import
+currently accepts standard PCM/IEEE float RIFF, not compressed/RF64/extensible WAV.
+
+Startup Live recovery salvages persisted PCM/meta, preserving original bytes when
+copying an odd trailing sample into a new aligned recovery file. Encoding/Transcribing
+reset to Recorded; Summarizing with a canonical transcript resets to TranscriptReady.
+Completed meetings, transcripts, reports, remote references and cached track results
+are retained. No recovery job is automatically submitted. Pending remote cleanup
+is retained for a later explicit processing action. No database migration is needed.
+Optional live stop drains pending final-caption persistence and disposes every stream
+even if one disconnect fails. In-memory buffers lost to a hard crash cannot be restored.
