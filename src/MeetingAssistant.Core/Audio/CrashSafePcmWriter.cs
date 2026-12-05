@@ -31,9 +31,10 @@ public sealed class CrashSafePcmWriter : IAsyncDisposable
     private readonly bool _enableSilenceGapFill;
     private readonly Channel<AudioChunk> _channel;
     private readonly Task _writerTask;
+    private readonly FileStream _stream;
     private long _totalSamplesWritten;
-    private bool _completed;
 
+    public Exception? Failure => _writerTask.Exception?.GetBaseException();
     public string PcmPath => _pcmPath;
     public string MetaPath => _metaPath;
     public long TotalSamplesWritten => Interlocked.Read(ref _totalSamplesWritten);
@@ -57,7 +58,10 @@ public sealed class CrashSafePcmWriter : IAsyncDisposable
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
-        WriteMetaFile();
+        _stream = new FileStream(_pcmPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read,
+            bufferSize: 64 * 1024, useAsync: true);
+        try { WriteMetaFile(); }
+        catch { _stream.Dispose(); throw; }
 
         _channel = Channel.CreateBounded<AudioChunk>(new BoundedChannelOptions(512)
         {
@@ -91,13 +95,7 @@ public sealed class CrashSafePcmWriter : IAsyncDisposable
 
     private async Task WriterLoopAsync()
     {
-        await using var fs = new FileStream(
-            _pcmPath,
-            FileMode.Create,
-            FileAccess.Write,
-            FileShare.Read,
-            bufferSize: 64 * 1024,
-            useAsync: true);
+        await using var fs = _stream;
 
         var silenceScratch = new byte[16 * 1024];
         int chunksSinceFlush = 0;
@@ -154,12 +152,9 @@ public sealed class CrashSafePcmWriter : IAsyncDisposable
 
     public async Task<RecordedTrackMetadata> CompleteAsync()
     {
-        if (!_completed)
-        {
-            _completed = true;
-            _channel.Writer.TryComplete();
-            await _writerTask.ConfigureAwait(false);
-        }
+        _channel.Writer.TryComplete();
+        // Every caller waits for the same drain and file-handle release.
+        await _writerTask.ConfigureAwait(false);
 
         return new RecordedTrackMetadata(
             _channelKind,
@@ -190,21 +185,42 @@ public sealed class CrashSafePcmWriter : IAsyncDisposable
             string pcmPath = Path.Combine(sessionDirectory, name + ".pcm");
             if (!File.Exists(metaPath) || !File.Exists(pcmPath))
                 continue;
-            PcmTrackMeta? meta;
             try
             {
-                meta = JsonSerializer.Deserialize<PcmTrackMeta>(File.ReadAllText(metaPath));
-            }
-            catch (JsonException)
-            {
-                continue;
-            }
-            if (meta is not { SampleRate: > 0, Channels: 1, BitsPerSample: 16 } || meta.Channel != channel)
-                continue;
-            long sampleCount = new FileInfo(pcmPath).Length / BytesPerSample;
-            if (sampleCount > 0)
+                var meta = JsonSerializer.Deserialize<PcmTrackMeta>(File.ReadAllText(metaPath));
+                if (meta is not { SampleRate: > 0, Channels: 1, BitsPerSample: 16 } || meta.Channel != channel)
+                    continue;
+                long length = new FileInfo(pcmPath).Length;
+                long sampleCount = length / BytesPerSample;
+                if (sampleCount == 0) continue;
+                if (length % BytesPerSample != 0)
+                {
+                    // Preserve the original interrupted bytes; salvage complete samples into a new pair.
+                    string recoveredPath = Path.Combine(sessionDirectory, name + ".recovered-" + Guid.NewGuid().ToString("N") + ".pcm");
+                    string recoveredMeta = Path.ChangeExtension(recoveredPath, ".meta.json");
+                    using (var input = File.OpenRead(pcmPath))
+                    using (var output = new FileStream(recoveredPath, FileMode.CreateNew, FileAccess.Write))
+                    {
+                        var buffer = new byte[64 * 1024];
+                        long remaining = sampleCount * BytesPerSample;
+                        while (remaining > 0)
+                        {
+                            int read = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+                            if (read == 0) throw new EndOfStreamException();
+                            output.Write(buffer, 0, read); remaining -= read;
+                        }
+                        output.Flush(flushToDisk: true);
+                    }
+                    File.WriteAllText(recoveredMeta, JsonSerializer.Serialize(meta));
+                    pcmPath = recoveredPath; metaPath = recoveredMeta;
+                }
                 tracks.Add(new RecordedTrackMetadata(channel, pcmPath, metaPath, null, meta.SampleRate,
                     meta.Channels, meta.BitsPerSample, meta.StartQpcTicks, sampleCount));
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            {
+                // One unreadable track must not hide another recoverable channel.
+            }
         }
         return tracks;
     }

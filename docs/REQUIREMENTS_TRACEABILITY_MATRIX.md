@@ -37,7 +37,7 @@ in the current Release run; many use controlled providers or synthetic audio.
 | FR-001 | Start one native Windows desktop instance. | Wpf/App.OnStartup; named mutex | T19 window construction only; M01 full startup/mutex missing | IMPLEMENTED / UNVERIFIED | S0 |
 | FR-002 | Show database-derived dashboard counts and recent meetings. | RefreshOverviewAsync; RecentMeetings | T19 fixture count assertions | VERIFIED | S1 |
 | FR-003 | Navigate between primary WPF pages locally. | NavigateCommand; MainWindow.xaml | T19 page assertions | VERIFIED | S1 |
-| FR-004 | Coordinate orderly application exit and service disposal. | App.OnExit; MainWindow.OnClosing | M02 real lifecycle/close test missing | IMPLEMENTED / UNVERIFIED | S2 |
+| FR-004 | Coordinate orderly application exit and service disposal. | App.OnExit; MainWindow.OnClosing | M02 real lifecycle/close test missing | PARTIAL | S2 |
 | FR-005 | Preserve active recording when navigating. | Singleton MainViewModel; session banner | T19 recording flag only; M02 actual capture pending | PARTIAL | S2 |
 | FR-006 | Create a meeting after validating setup. | StartCaptureAsync; MeetingRecord | T19 rejection paths; M03 successful creation pending | PARTIAL | S2 |
 | FR-007 | Retain meeting title, date, duration and audio source metadata. | MeetingRecord; UpsertMeetingAsync | T07 persistence subset; M04 complete round-trip missing | IMPLEMENTED / UNVERIFIED | S2 |
@@ -48,11 +48,11 @@ in the current Release run; many use controlled providers or synthetic audio.
 | FR-012 | Open the selected stored meeting detail. | SelectedMeeting; LoadMeetingDetailAsync | T19 stored detail assertions | VERIFIED | S5 |
 | FR-013 | Persist meetings, canonical transcripts and reports locally. | IMeetingRepository; SqliteMeetingRepository | T07; T17; T19 real SQLite | VERIFIED | S3 |
 | FR-014 | Capture microphone audio with WASAPI. | WasapiDualCaptureEngine; MicrophoneTrackCapturer | M03 real microphone check missing | IMPLEMENTED / UNVERIFIED | S2 |
-| FR-015 | Capture a selected application with explicit fallback warnings. | ProcessLoopbackTrackCapturer; AppProcessEnumerator | M03 process/fallback check missing | IMPLEMENTED / UNVERIFIED | S2 |
+| FR-015 | Capture a selected application without automatic source substitution. | ProcessLoopbackTrackCapturer; AppProcessEnumerator | M03 process/fallback check missing | IMPLEMENTED / UNVERIFIED | S2 |
 | FR-016 | Capture microphone and application tracks in one session. | CaptureMode.DualLoopbackAndMic | T16 synthetic timing only; M03 hardware pending | IMPLEMENTED / UNVERIFIED | S2 |
 | FR-017 | Select and validate audio source and required target. | AvailableCaptureModes; SelectedApp; StartCaptureCommand | T19 missing-target rejection; source mapping inspection | VERIFIED | S2 |
 | FR-018 | Display actual recording and processing state. | IsRecording; JobProgressEvent; PresentationLabels | T19 fixture state only; M02/M06 real events pending | PARTIAL | S2 |
-| FR-019 | Display elapsed capture duration. | Recording stopwatch and DispatcherTimer | M03 timing measurement missing | IMPLEMENTED / UNVERIFIED | S2 |
+| FR-019 | Display elapsed capture duration. | Capture session clock and DispatcherTimer | M03 timing measurement missing | IMPLEMENTED / UNVERIFIED | S2 |
 | FR-020 | Display measured audio levels and capture warnings. | CaptureHealthEvent; RemoteVuPercent; LocalVuPercent | M03 level/silence check missing | IMPLEMENTED / UNVERIFIED | S2 |
 | FR-021 | Stop capture safely and drain audio writers. | StopCaptureAsync; MainWindow.OnClosing; CrashSafePcmWriter | T06/T15 synthetic subsets; M02 hardware close pending | PARTIAL | S2 |
 | FR-022 | Import supported audio or video with audio. | ImportAudioFileCommand; MediaFoundationEncoderService | T18 two-second WAV; M07 codecs/dialogs pending | PARTIAL | S2 |
@@ -102,7 +102,7 @@ in the current Release run; many use controlled providers or synthetic audio.
 | FR-066 | Pass user glossary terms to existing transcription requests. | BuildGlossary; StructuredGlossary; Soniox context | T02 context payload subset; B01 real effect pending | PARTIAL | S3 |
 | FR-067 | Support existing optional hybrid-room local diarization. | LocalMultiSpeaker; AsyncSttOptions; live coordinator | T14 normal mapping only; B01 room check pending | IMPLEMENTED / UNVERIFIED | S3 |
 | FR-068 | Export raw recorded audio tracks as WAV. | ExportRecordedWavCommand; WrapPcmToWav | T06 WAV wrapping only; M13 UI/file checks pending | PARTIAL | S5 |
-| FR-069 | Retain configurable automatic post-transcript reporting. | AutoGenerateReport; JobOrchestrator | T13 manual zero-call assertions; S4 automatic/recovery policy pending | PARTIAL | S4 |
+| FR-069 | Require explicit authorization for post-transcript reporting while retaining legacy settings compatibility. | requestReport guard; legacy settings compatibility | LegacyAutomaticSettingCannotAuthorizeAnalysis; StartupRecoveryNeverInvokesProvidersAndRetainsCompletedReports | VERIFIED | S4 |
 | NFR-001 | Usability and bilingual desktop presentation. | WPF resources; MainWindow; SettingsWindow | T19 views only; M17 usability session missing | PARTIAL | S1 |
 | NFR-002 | Desktop resizing and display scaling. | Grids; wrapping rows; virtualized lists | T19 logical layouts/raster renders; M17 actual DPI pending | PARTIAL | S1 |
 | NFR-003 | Measure interactive performance before enforcing targets. | Planned startup/history/search profiling | M18 benchmark absent; no measured baseline | NOT IMPLEMENTED | S6 |
@@ -118,7 +118,7 @@ in the current Release run; many use controlled providers or synthetic audio.
 | NFR-013 | Avoid LLM calls for ordinary desktop operations. | Local views/projections; explicit report queue | Call-path review and T19 projections; M12 boundary-spy coverage pending | PARTIAL | S4 |
 | NFR-014 | Enforce configurable input and output token budgets. | Planned AppSettings/OpenAI preflight extension | M19 counting/budget/request-body tests absent | NOT IMPLEMENTED | S4 |
 | NFR-015 | Cache with complete input and policy identity. | Fingerprint; WriteReportAsync; meeting_reports | T05 input fingerprint; T11 reuse; M12 policy-version gaps | PARTIAL | S4 |
-| NFR-016 | Prevent duplicate concurrent analysis submissions. | JobOrchestrator._scheduled; async commands; pending guard | T11 repeated reuse only; M12 concurrent test absent | PARTIAL | S4 |
+| NFR-016 | Prevent duplicate concurrent analysis submissions. | JobOrchestrator._scheduled; async commands; pending guard | TenPendingAnalysisRequestsShareOneProviderCallAndReuseSavedReport; ConcurrentRequestsDoNotDuplicateTranscriptionAndCancellationReleasesGuard | VERIFIED | S4 |
 | NFR-017 | Measure actual token usage and separate provider costs. | Planned result/persistence/diagnostic usage metadata | M19 telemetry absent; B02 paid usage sample pending | NOT IMPLEMENTED | S4 |
 | NFR-018 | Bound Soniox dependency errors and retries. | Soniox adapters; JobOrchestrator | T01/T02/T12/T14 subsets; M06 live outage/replay pending | PARTIAL | S3 |
 | NFR-019 | Bound OpenAI failures while retaining transcripts. | OpenAiGpt54MiniProvider; report failure branch | T09 fake failure only; M20 real HTTP adapter contracts absent | PARTIAL | S4 |
@@ -239,3 +239,28 @@ verification remains B03.
 | NFR-033 | Exclude user data and credentials from containers. | .dockerignore allowlist; no Windows secret implementation | Default-deny context/source-only copy review; actual image inspection pending | PARTIAL | S1.1 |
 | NFR-034 | Portable development tests with clear Windows boundaries. | MeetingAssistant.Portable.Tests; linked production source | 10 net10.0 portable cases pass on Windows; actual Linux engine unavailable | PARTIAL | S1.1 |
 | NFR-035 | Preserve native Windows runtime and device compatibility. | Unchanged WPF/WASAPI platform boundary; native tests | Native Release build and original regressions preserved; device/shell verification pending | PARTIAL | S1.1 |
+
+## Sprint 2 executed evidence
+
+New native tests use production capture coordination with injected capturer doubles,
+real generated WAV/AAC, and isolated SQLite. Portable AudioIntegrityTests execute
+against linked production validation on net10.0 and against Core in the native suite.
+
+| Existing requirements | New evidence | Remaining acceptance |
+|---|---|---|
+| FR-004-FR-007, FR-017-FR-021; NFR-005/NFR-009/NFR-022 | RecordingLifecycleTests: duplicate start, concurrent stop, cancellation, failed initialization, capture fault, invalid mode/inactive stop, concurrent writer completion and odd-byte salvage | Physical capture, window-close timing, disk pressure and accurate device meters remain manual |
+| FR-007/FR-013/FR-021; NFR-006/NFR-009 | ReopeningDatabaseRecoversInterruptedRecordingWithoutChangingExistingMeeting; existing T15/T17 | Real forced termination/buffer-loss measurements pending |
+| FR-022/FR-068; NFR-005/NFR-012 | AudioIntegrityTests (10 cases); InvalidMediaNeverReachesProvider; ImportRejectsUnsupportedMissingAndExistingDestinations; T06/T18 | MP3/M4A/MP4 installed codec matrix, native dialogs and audible output pending |
+| FR-032/FR-050/FR-069; NFR-013/NFR-016 | LegacyAutomaticSettingCannotAuthorizeAnalysis; StartupRecoveryNeverInvokesProvidersAndRetainsCompletedReports; concurrent transcription/cancellation and ten pending analysis requests | No live paid-provider requests; crash between provider acceptance and durable job-ID save remains a provider idempotency limitation |
+| FR-064; FR-021 | LiveStopDrainsFinalCaptionsAndDisposesEveryStreamAfterDisconnectFailure | Optional real live-caption disconnect/reconnect acceptance pending |
+| FR-073-FR-079; NFR-025/NFR-029/NFR-030 | Catalog parity, referenced keys, RecordingErrorsRelocalizeWithoutDamagingTurkishCharacters, extended offscreen ViewModel/engine lifecycle test | Actual language change/navigation during WASAPI capture remains manual |
+
+FR-069 is explicitly superseded by the sprint's authorization policy, using its
+existing ID. NFR-016 is verified for the controlled concurrency scenario, not a
+claim of remote exactly-once billing across crashes. See the current counts and
+command results in [the Sprint 2 report](SPRINT_2_IMPLEMENTATION_REPORT.md).
+
+Final-review evidence: RecordingLifecycleTests.MicrophoneOnlyIgnoresAnUnavailableApplicationLeftInSetup
+covers FR-017/FR-018/FR-021 with the production monitor and injected capture.
+Native suite is now 58 cases; portable remains 20. This does not upgrade physical
+microphone/process-capture requirements or broaden FR-069/NFR-016 claims.

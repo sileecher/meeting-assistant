@@ -23,7 +23,7 @@ public partial class MainWindow : Window
     {
         base.OnClosing(e);
         if (e.Cancel || DataContext is not MainViewModel viewModel ||
-            (!viewModel.IsRecording && !viewModel.StartCaptureCommand.IsRunning))
+            (!viewModel.HasRecordingSession && !viewModel.StartCaptureCommand.IsRunning && !viewModel.StopCaptureCommand.IsRunning && !viewModel.ImportAudioFileCommand.IsRunning))
             return;
 
         e.Cancel = true;
@@ -33,14 +33,19 @@ public partial class MainWindow : Window
         _closingAfterRecording = true;
         try
         {
+            if (viewModel.ImportAudioFileCommand.ExecutionTask is { } import) await import;
             if (viewModel.StartCaptureCommand.ExecutionTask is { } start)
                 await start;
             if (viewModel.StopCaptureCommand.IsRunning && viewModel.StopCaptureCommand.ExecutionTask is { } stop)
                 await stop;
-            else if (viewModel.IsRecording)
+            else if (viewModel.HasRecordingSession)
                 await viewModel.StopCaptureCommand.ExecuteAsync(null);
-            if (!viewModel.IsRecording)
+            if (!viewModel.HasRecordingSession)
                 _ = Dispatcher.BeginInvoke(new Action(Close));
+        }
+        catch (Exception)
+        {
+            viewModel.WarningBanner = AppText.Get("Recording.StopFailed");
         }
         finally
         {

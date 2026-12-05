@@ -74,6 +74,9 @@ public partial class SpeakerItemViewModel : ObservableObject
 
 public partial class MainViewModel : ObservableObject
 {
+    private readonly SemaphoreSlim _recordingLifecycle = new(1, 1);
+    private CaptureSessionResult? _pendingCaptureResult;
+
     private readonly AppSettings _settings;
     private readonly ISecretStore _secretStore;
     private readonly AppProcessEnumerator _processEnumerator;
@@ -194,6 +197,11 @@ public partial class MainViewModel : ObservableObject
             WarningBanner = AppText.Get("Message081");
             StopCaptureCommand.Execute(null);
         });
+        _captureEngine.RecordingInterrupted += (_, _) => Dispatch(() =>
+        {
+            WarningBanner = AppText.Get("Recording.Interrupted");
+            if (!StopCaptureCommand.IsRunning) StopCaptureCommand.Execute(null);
+        });
         _captureEngine.WarningRaised += (_, msg) => Dispatch(() => { WarningBanner = msg; AddLog(msg); });
 
         _playbackService.PositionUpdated += OnPlaybackPositionUpdated;
@@ -220,7 +228,7 @@ public partial class MainViewModel : ObservableObject
         _loadedReport = null;
         BuildReportSections();
         NotifyDetail();
-        if (value is not null && !IsRecording)
+        if (value is not null && !HasRecordingSession)
             _ = LoadMeetingDetailAsync(value);
     }
 
@@ -285,10 +293,10 @@ public partial class MainViewModel : ObservableObject
         AddLog(AppText.Format("Message090", (CandidateApps.Count)));
     }
 
-    [RelayCommand]
-    private async Task StartCaptureAsync()
+    [RelayCommand(CanExecute = nameof(CanSetup))]
+    private async Task StartCaptureAsync(CancellationToken ct)
     {
-        if (IsRecording || ImportAudioFileCommand.IsRunning)
+        if (IsRecording || _activeRecordingMeeting is not null || StopCaptureCommand.IsRunning || ImportAudioFileCommand.IsRunning)
             return;
 
         if (string.IsNullOrWhiteSpace(MeetingTitle))
@@ -303,6 +311,12 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
+        if (SelectedCaptureMode == CaptureMode.FileImport || !Enum.IsDefined(SelectedCaptureMode))
+        {
+            WarningBanner = AppText.Get("Recording.StartFailed");
+            return;
+        }
+        await _recordingLifecycle.WaitAsync(ct);
         try
         {
             StatusText = AppText.Get("Message093");
@@ -330,7 +344,7 @@ public partial class MainViewModel : ObservableObject
                 Title = string.IsNullOrWhiteSpace(MeetingTitle) ? AppText.Format("Message096", (DateTime.Now)) : MeetingTitle.Trim(),
                 CaptureMode = SelectedCaptureMode,
                 LocalMultiSpeaker = LocalMultiSpeaker,
-                TargetAppName = SelectedApp?.ProcessName,
+                TargetAppName = SelectedCaptureMode == CaptureMode.MicOnly ? null : SelectedApp?.ProcessName,
                 LiveTranslationEnabled = LiveTranslationEnabled,
                 PreferredLanguage = _settings.PreferredLanguage,
                 Status = MeetingStatus.Live,
@@ -343,11 +357,13 @@ public partial class MainViewModel : ObservableObject
             var captureOpts = new CaptureStartOptions(
                 _activeRecordingMeeting.Id,
                 SelectedCaptureMode,
-                SelectedApp,
+                SelectedCaptureMode == CaptureMode.MicOnly ? null : SelectedApp,
                 MicrophoneDeviceId: _settings.SelectedMicrophoneDeviceId);
 
-            await _captureEngine.StartAsync(captureOpts);
+            await _captureEngine.StartAsync(captureOpts, ct);
             _recordingClock.Restart();
+            RecordingDurationText = "00:00:00";
+            IsRecording = true;
 
             if (LiveTranslationEnabled)
             {
@@ -380,21 +396,42 @@ public partial class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             IsRecording = _captureEngine.IsRunning;
-            WarningBanner = AppText.Format("Message103", (ex.Message));
+            if (!IsRecording && _activeRecordingMeeting is { } failed)
+            {
+                var recovered = CrashSafePcmWriter.RecoverTracks(Path.Combine(_settings.RecordingsDirectory, failed.Id));
+                failed.AudioTracksJson = JsonSerializer.Serialize(recovered);
+                failed.DurationMs = recovered.Count == 0 ? 0 : recovered.Max(t => t.TotalSamplesWritten * 1000 / t.SampleRate);
+                failed.Status = MeetingStatus.Failed;
+                failed.ErrorMessage = AppText.Get("Recording.StartFailed");
+                try { await _repository.UpsertMeetingAsync(failed); }
+                catch (Exception persistenceError) { AddLog(persistenceError.Message); }
+                _activeRecordingMeeting = null;
+            }
+            WarningBanner = ex.HResult is unchecked((int)0x80070070) or unchecked((int)0x80070027)
+                ? AppText.Get("Recording.DiskFull")
+                : AppText.Catalog(AppText.Language).Values.Contains(ex.Message)
+                    ? ex.Message : ex is IOException or UnauthorizedAccessException
+                        ? AppText.Get("Recording.FileCreationFailed") : AppText.Get("Recording.StartFailed");
+            StatusText = WarningBanner ?? AppText.Get("Recording.StartFailed");
             AddLog(AppText.Format("Message104", (ex.Message)));
+        }
+        finally
+        {
+            _recordingLifecycle.Release();
+            OnPropertyChanged(nameof(HasRecordingSession));
+            OnPropertyChanged(nameof(CanSetup));
         }
     }
 
     [RelayCommand]
     private async Task StopCaptureAsync()
     {
-        if (!IsRecording)
-            return;
-
+        await _recordingLifecycle.WaitAsync();
         try
         {
+            if (!IsRecording && _activeRecordingMeeting is null) return;
             StatusText = AppText.Get("Message105");
-            var sessionResult = await _captureEngine.StopAsync();
+            var sessionResult = _pendingCaptureResult ??= await _captureEngine.StopAsync();
             RemoteVuPercent = 0;
             LocalVuPercent = 0;
 
@@ -402,9 +439,34 @@ public partial class MainViewModel : ObservableObject
             {
                 var secrets = _secretStore.Load();
                 bool transcribe = !string.IsNullOrWhiteSpace(secrets.SonioxApiKey);
+                if (sessionResult.MeetingId != _activeRecordingMeeting.Id)
+                    throw new InvalidDataException(AppText.Get("Recording.InvalidAudio"));
                 _activeRecordingMeeting.DurationMs = sessionResult.DurationMs;
                 _activeRecordingMeeting.AudioTracksJson = JsonSerializer.Serialize(sessionResult.Tracks);
-                _activeRecordingMeeting.Status = transcribe ? MeetingStatus.Encoding : MeetingStatus.Recorded;
+                _activeRecordingMeeting.Status = MeetingStatus.Recorded;
+                if (sessionResult.Interrupted)
+                {
+                    transcribe = false;
+                    _activeRecordingMeeting.ErrorMessage = AppText.Get("Recording.Interrupted");
+                }
+                try
+                {
+                    int expectedTracks = _activeRecordingMeeting.CaptureMode == CaptureMode.DualLoopbackAndMic ? 2 : 1;
+                    if (sessionResult.Tracks.Count != expectedTracks) throw new InvalidDataException(AppText.Get("Recording.EmptyAudio"));
+                    foreach (var track in sessionResult.Tracks)
+                    {
+                        AudioIntegrity.ValidateAssociation(_settings.RecordingsDirectory, _activeRecordingMeeting.Id, track);
+                        AudioIntegrity.ValidatePcm(track);
+                    }
+                }
+                catch (Exception validationError) when (validationError is InvalidDataException or IOException or UnauthorizedAccessException)
+                {
+                    transcribe = false;
+                    _activeRecordingMeeting.Status = MeetingStatus.Failed;
+                    _activeRecordingMeeting.ErrorMessage = AppText.Get("Recording.InvalidAudio");
+                    WarningBanner = _activeRecordingMeeting.ErrorMessage;
+                    AddLog(validationError.Message);
+                }
                 await _repository.UpsertMeetingAsync(_activeRecordingMeeting);
                 try
                 {
@@ -425,11 +487,12 @@ public partial class MainViewModel : ObservableObject
                 }
                 else
                 {
-                    StatusText = AppText.Get("Message109");
+                    StatusText = _activeRecordingMeeting.ErrorMessage ?? AppText.Get("Message109");
                 }
 
                 var finishedId = _activeRecordingMeeting.Id;
                 _activeRecordingMeeting = null;
+                _pendingCaptureResult = null;
                 await RefreshMeetingsAsync();
                 SelectedMeeting = Meetings.FirstOrDefault(m => m.Id == finishedId);
             }
@@ -438,15 +501,25 @@ public partial class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             IsRecording = _captureEngine.IsRunning;
-            WarningBanner = AppText.Format("Message110", (ex.Message));
+            try { await _liveCoordinator.StopAsync(); }
+            catch (Exception cleanupError) { AddLog(cleanupError.Message); }
+            if (_activeRecordingMeeting is not null) CurrentPage = "Active";
+            WarningBanner = AppText.Get("Recording.StopFailed");
+            StatusText = WarningBanner;
             AddLog(AppText.Format("Message111", (ex.Message)));
+        }
+        finally
+        {
+            _recordingLifecycle.Release();
+            OnPropertyChanged(nameof(CanSetup));
+            OnPropertyChanged(nameof(HasRecordingSession));
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanSetup))]
     private async Task ImportAudioFileAsync()
     {
-        if (IsRecording || StartCaptureCommand.IsRunning) return;
+        if (IsRecording || StartCaptureCommand.IsRunning || StopCaptureCommand.IsRunning) return;
         var dialog = new OpenFileDialog
         {
             Title = AppText.Get("Message112"),
@@ -475,7 +548,7 @@ public partial class MainViewModel : ObservableObject
                 Channels: 1,
                 BitsPerSample: 16,
                 StartQpcTicks: 0,
-                TotalSamplesWritten: 0);
+                TotalSamplesWritten: (long)(duration.TotalSeconds * 44100));
 
             bool transcribe = !string.IsNullOrWhiteSpace(_secretStore.Load().SonioxApiKey);
             var meeting = new MeetingRecord
@@ -484,7 +557,7 @@ public partial class MainViewModel : ObservableObject
                 Title = Path.GetFileNameWithoutExtension(dialog.FileName),
                 CaptureMode = CaptureMode.FileImport,
                 LiveTranslationEnabled = false,
-                Status = transcribe ? MeetingStatus.Transcribing : MeetingStatus.Recorded,
+                Status = MeetingStatus.Recorded,
                 DurationMs = (long)duration.TotalMilliseconds,
                 AudioTracksJson = JsonSerializer.Serialize(new[] { track }),
                 PlaybackAudioPath = destM4a,
@@ -747,7 +820,7 @@ public partial class MainViewModel : ObservableObject
             var (speakers, segments) = await _repository.GetTranscriptAsync(meeting.Id);
             var translations = await _repository.GetTranslationsBySegmentAsync(meeting.Id);
             var reportRec = await _repository.GetLatestReportAsync(meeting.Id);
-            if (loadVersion != _detailLoadVersion || IsRecording || SelectedMeeting?.Id != meeting.Id)
+            if (loadVersion != _detailLoadVersion || HasRecordingSession || SelectedMeeting?.Id != meeting.Id)
                 return;
 
             bool meetingChanged = _loadedMeetingId != meeting.Id;
@@ -829,7 +902,7 @@ public partial class MainViewModel : ObservableObject
     }
 
     private bool HasLoadedMeeting() =>
-        !IsRecording && _loadedMeetingId is not null && _loadedMeetingId == SelectedMeeting?.Id;
+        !HasRecordingSession && _loadedMeetingId is not null && _loadedMeetingId == SelectedMeeting?.Id;
 
     private bool LoadPlayback(string? path)
     {

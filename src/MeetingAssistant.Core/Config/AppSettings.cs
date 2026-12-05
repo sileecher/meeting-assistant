@@ -50,7 +50,8 @@ public sealed class AppSettings
     public string ApplicationLanguage { get; set; } = "tr-TR";
     public string LocalUserDisplayName { get; set; } = "Ben";
     public bool EnableLiveTranslationByDefault { get; set; }
-    public bool AutoGenerateReport { get; set; } = true;
+    // Legacy preference retained for settings compatibility; analysis always requires an explicit action.
+    public bool AutoGenerateReport { get; set; } = false;
     public bool EnableLiveTtsByDefault { get; set; } = false;
 
     public string SonioxRealtimeEndpoint { get; set; } = "wss://stt-rt.soniox.com/transcribe-websocket";

@@ -86,12 +86,14 @@ public sealed class MediaFoundationEncoderService
     public TimeSpan NormalizeImportedMediaToM4a(string inputPath, string outputM4aPath)
     {
         var ext = Path.GetExtension(inputPath).ToLowerInvariant();
-        if (ext is ".webm" or ".ogg" or ".opus")
+        if (ext is not (".wav" or ".mp3" or ".m4a" or ".mp4"))
         {
             throw new NotSupportedException(
                 AppText.Format("Message011", (ext)));
         }
 
+        if (File.Exists(outputM4aPath)) throw new IOException(AppText.Get("Recording.InvalidAudio"));
+        ValidateMedia(inputPath);
         using var reader = new MediaFoundationReader(inputPath);
         var duration = reader.TotalTime;
         if (duration <= TimeSpan.Zero)
@@ -135,6 +137,19 @@ public sealed class MediaFoundationEncoderService
         return outputPlaybackM4aPath;
     }
 
+    public void ValidateMedia(string path)
+    {
+        if (Path.GetExtension(path).Equals(".wav", StringComparison.OrdinalIgnoreCase))
+            AudioIntegrity.ValidateWave(path);
+        using var reader = new MediaFoundationReader(path);
+        if (reader.TotalTime <= TimeSpan.Zero) throw new InvalidDataException(AppText.Get("Recording.EmptyAudio"));
+        var buffer = new byte[64 * 1024];
+        long bytes = 0;
+        int read;
+        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0) bytes += read;
+        if (bytes == 0) throw new InvalidDataException(AppText.Get("Recording.EmptyAudio"));
+    }
+
     private void WriteAac(IWaveProvider source, string path)
     {
         var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
@@ -143,7 +158,8 @@ public sealed class MediaFoundationEncoderService
         try
         {
             MediaFoundationEncoder.EncodeToAac(source, temporaryPath, _settings.AacBitrateBps);
-            File.Move(temporaryPath, path, overwrite: true);
+            ValidateMedia(temporaryPath);
+            File.Move(temporaryPath, path, overwrite: false);
         }
         finally
         {

@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MeetingAssistant.Core;
 using MeetingAssistant.Core.Config;
+using MeetingAssistant.Core.Audio;
 using MeetingAssistant.Core.Data;
 using MeetingAssistant.Core.Models;
 using MeetingAssistant.Core.Localization;
@@ -50,6 +51,9 @@ public class PresentationIntegrationTests
         services.AddLogging(b => b.AddDebug());
         services.AddMeetingAssistantCore(settings);
         var providers = new NoNetworkProviders();
+        var capture = new EmptyCaptureFixture();
+        services.AddSingleton(sp => new WasapiDualCaptureEngine(settings, sp.GetRequiredService<AppProcessEnumerator>(), null,
+            sp.GetRequiredService<ILogger<WasapiDualCaptureEngine>>(), (_, _) => capture));
         services.AddSingleton<ISecretStore>(new EmptySecrets());
         services.AddSingleton<IReportProvider>(providers);
         services.AddSingleton<IAsyncSttProvider>(providers);
@@ -271,6 +275,31 @@ public class PresentationIntegrationTests
             Assert.Single(merged.Speakers);
             Assert.Equal(beforeMerge.Select(s => s.Id), merged.Segments.Select(s => s.Id));
             Assert.All(merged.Segments, s => Assert.Equal(target.Id, s.SpeakerId));
+
+            // Exercise the actual ViewModel/engine lifecycle with no physical audio device.
+            vm.SelectedCaptureMode = CaptureMode.MicOnly;
+            vm.LiveTranslationEnabled = false;
+            vm.MeetingTitle = "Empty capture fixture";
+            Assert.True(vm.StartCaptureCommand.CanExecute(null));
+            await vm.StartCaptureCommand.ExecuteAsync(null);
+            Assert.True(vm.IsRecording);
+            Assert.False(vm.StartCaptureCommand.CanExecute(null));
+            vm.NavigateCommand.Execute("Home");
+            vm.ApplicationLanguage = "en-US";
+            Assert.True(vm.IsRecording);
+            vm.NavigateCommand.Execute("New");
+            Assert.Equal("Active", vm.CurrentPage);
+            await vm.StopCaptureCommand.ExecuteAsync(null);
+            Assert.False(vm.IsRecording);
+            Assert.False(vm.HasRecordingSession);
+            Assert.True(vm.StartCaptureCommand.CanExecute(null));
+            var emptyRecording = Assert.Single(await repo.ListMeetingsAsync(), m => m.Title == "Empty capture fixture");
+            Assert.Equal(MeetingStatus.Failed, emptyRecording.Status);
+            Assert.Equal(AppText.Get("Recording.InvalidAudio"), emptyRecording.ErrorMessage);
+            Assert.Equal(0, providers.ReportCalls);
+            Assert.Equal(0, providers.TranscriptionCalls);
+            Assert.Equal(0, providers.LiveCalls);
+            Assert.Equal(1, capture.Disposals);
         }
         finally
         {
@@ -331,6 +360,18 @@ public class PresentationIntegrationTests
         // Never create production services, recover jobs or open an activating window in tests.
         protected override void OnStartup(StartupEventArgs e) { }
     }
+    private sealed class EmptyCaptureFixture : IAudioTrackCapturer
+    {
+        public int Disposals;
+        public AudioChannelKind Channel => AudioChannelKind.Single;
+        public bool IsCapturing { get; private set; }
+        public event EventHandler<AudioChunk>? ChunkCaptured { add { } remove { } }
+        public event EventHandler<Exception>? CaptureFaulted { add { } remove { } }
+        public Task StartAsync(long start, CancellationToken ct = default) { IsCapturing = true; return Task.CompletedTask; }
+        public Task StopAsync() { IsCapturing = false; return Task.CompletedTask; }
+        public ValueTask DisposeAsync() { Disposals++; IsCapturing = false; return ValueTask.CompletedTask; }
+    }
+
     private sealed class EmptySecrets : ISecretStore
     {
         public ApiSecrets Load() => new(null, null);

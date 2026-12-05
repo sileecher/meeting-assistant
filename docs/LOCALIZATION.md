@@ -3,7 +3,7 @@
 ## Scope and architecture
 
 Supported UI languages are tr-TR and en-US; the default is Turkish. Core embeds
-`Localization/tr-TR.json` and `en-US.json`, each with 349 matching nonempty keys.
+`Localization/tr-TR.json` and `en-US.json`, each with 361 matching nonempty keys (349 original plus 12 Sprint 2 recording keys).
 AppText provides centralized catalog lookup, message formatting and explicit UI
 culture. WPF LocalizationService applies that catalog as a dynamic ResourceDictionary,
 updates culture-bound values and raises a local presentation event. No duplicated
@@ -99,3 +99,12 @@ Settings discovery-path regression: loading from a settings file retains that
 file as the save target even if DataDirectory redirects audio/database storage.
 An isolated temporary-file load/save/reload test verifies language persistence
 and unchanged provider options; no production data relocation is performed.
+
+Sprint 2 adds localized integrity/recovery/source/storage/finalization messages and
+provider-policy disclosure. Recording.* envelopes also relocalize at runtime.
+Regression assertions check Turkish characters and equivalent errors after a
+culture switch; no report, transcription or device call is needed for translation.
+
+Message-envelope regexes are cached and prefix-filtered. Messages exceeding 8192
+characters are preserved as external content; bounded matching timeouts leave an
+envelope unmatched instead of interrupting the language switch or recording.

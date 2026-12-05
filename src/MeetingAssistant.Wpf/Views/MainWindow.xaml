@@ -277,6 +277,7 @@
                                 <Button Content="{DynamicResource UiYeniToplantBaslat}" Command="{Binding NavigateCommand}" CommandParameter="New" Style="{StaticResource PrimaryButton}"/>
                                 <Button Content="{DynamicResource UiSesDosyasYukle}" Command="{Binding ImportAudioFileCommand}" IsEnabled="{Binding CanSetup}"/>
                             </WrapPanel>
+                            <TextBlock Text="{DynamicResource Recording.ProviderPolicy}" Style="{StaticResource SecondaryText}" Margin="0,8"/>
                             <TextBlock Text="{DynamicResource UiSonToplantlar}" Style="{StaticResource SectionHeading}"/>
                             <ItemsControl ItemsSource="{Binding RecentMeetings}" ItemTemplate="{StaticResource MeetingRow}"/>
                             <TextBlock Text="{DynamicResource UiHenuzToplantYokYeniBirKaytBaslatnVeyaSesDosyasYukleyinRaporlarnz}" Style="{StaticResource EmptyState}" Visibility="{Binding HasMeetings, Converter={StaticResource Ui}, ConverterParameter=Hidden}"/>
@@ -323,6 +324,7 @@
                                             </StackPanel>
                                         </Expander>
                                         <TextBlock Text="{DynamicResource UiKaydaBaslamadanOnceTumKatlmclarnOnaynAlnTranskripsiyonIcinSesSon}" Style="{StaticResource SecondaryText}" Margin="0,12"/>
+                                        <TextBlock Text="{DynamicResource Recording.ProviderPolicy}" Style="{StaticResource SecondaryText}" Margin="0,0,0,12"/>
                                         <WrapPanel>
                                             <Button Content="{DynamicResource UiKaydBaslat}" Command="{Binding StartCaptureCommand}" Style="{StaticResource PrimaryButton}"/>
                                             <Button Content="{DynamicResource UiSesDosyasYukle}" Command="{Binding ImportAudioFileCommand}"/>
@@ -350,7 +352,7 @@
                                     <ProgressBar Value="{Binding RemoteVuPercent}" Maximum="100" Height="8" Margin="0,8"/>
                                     <TextBlock Text="{Binding RemoteBytesText}" Style="{StaticResource SecondaryText}"/>
                                     <WrapPanel Margin="0,24,0,0">
-                                        <Button Content="{DynamicResource UiToplantyBitir}" Command="{Binding StopCaptureCommand}" Style="{StaticResource DestructiveButton}" IsEnabled="{Binding IsRecording}"/>
+                                        <Button Content="{DynamicResource UiToplantyBitir}" Command="{Binding StopCaptureCommand}" Style="{StaticResource DestructiveButton}" IsEnabled="{Binding HasRecordingSession}"/>
                                         <Button Content="{DynamicResource UiYuzenAltyaz}" Command="{Binding ToggleFloatingOverlayCommand}" IsEnabled="{Binding LiveTranslationEnabled}"/>
                                     </WrapPanel>
                                 </StackPanel>

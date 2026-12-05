@@ -45,7 +45,7 @@
                         <TextBlock Text="{DynamicResource UiApiAnahtar}"/>
                         <PasswordBox x:Name="OpenAiKeyBox" AutomationProperties.Name="{DynamicResource UiOpenaiApiAnahtar}"/>
                         <TextBlock Text="{DynamicResource UiAnahtarlarWindowsDpapiIleSifrelenirBosAlanMevcutAnahtarKorur}" Style="{StaticResource SecondaryText}"/>
-                        <CheckBox x:Name="AutoReportCheck" Content="{DynamicResource UiTranskriptHazrOldugundaRaporuOtomatikOlustur}"/>
+                        <CheckBox x:Name="AutoReportCheck" Visibility="Collapsed" Content="{DynamicResource UiTranskriptHazrOldugundaRaporuOtomatikOlustur}"/>
                     </StackPanel>
                 </Border>
                 <TextBlock Text="{DynamicResource UiDepolama}" Style="{StaticResource SectionHeading}"/>

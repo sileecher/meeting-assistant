@@ -56,7 +56,7 @@ audit](docs/CURRENT_STATE_AUDIT.md) for measured evidence and limitations.
 | FR-001 | Start one native Windows desktop instance. | MUST | IMPLEMENTED / UNVERIFIED | Wpf/App.OnStartup; named mutex | On a clean profile one window opens; a second launch exits with an explanation. |
 | FR-002 | Show database-derived dashboard counts and recent meetings. | MUST | VERIFIED | RefreshOverviewAsync; RecentMeetings | One saved meeting/report/action yields counts 1/1/1 and that recent meeting. |
 | FR-003 | Navigate between primary WPF pages locally. | MUST | VERIFIED | NavigateCommand; MainWindow.xaml | Home, setup, history, tasks, settings and detail change CurrentPage in the existing window. |
-| FR-004 | Coordinate orderly application exit and service disposal. | MUST | IMPLEMENTED / UNVERIFIED | App.OnExit; MainWindow.OnClosing | Idle/start/record/stop exit waits for supported shutdown without unhandled exceptions. |
+| FR-004 | Coordinate orderly application exit and service disposal. | MUST | PARTIAL | App.OnExit; MainWindow.OnClosing | Idle/start/record/stop exit waits for supported shutdown without unhandled exceptions. |
 | FR-005 | Preserve active recording when navigating. | MUST | PARTIAL | Singleton MainViewModel; session banner | During real recording navigate home and return; the same session continues and audio remains recoverable. |
 
 ### B. Meeting Management
@@ -77,11 +77,11 @@ audit](docs/CURRENT_STATE_AUDIT.md) for measured evidence and limitations.
 | ID | Requirement | Priority | Implementation Status | Related Component | Acceptance Criteria |
 |---|---|---|---|---|---|
 | FR-014 | Capture microphone audio with WASAPI. | MUST | IMPLEMENTED / UNVERIFIED | WasapiDualCaptureEngine; MicrophoneTrackCapturer | A real microphone session yields nonempty playable PCM and track metadata. |
-| FR-015 | Capture a selected application with explicit fallback warnings. | MUST | IMPLEMENTED / UNVERIFIED | ProcessLoopbackTrackCapturer; AppProcessEnumerator | Supported process-tree capture is isolated; unsupported capture warns when system-loopback fallback is used. |
+| FR-015 | Capture a selected application without automatic source substitution. | MUST | IMPLEMENTED / UNVERIFIED | ProcessLoopbackTrackCapturer; AppProcessEnumerator | Supported process-tree capture is isolated; unsupported capture fails safely unless fallback is explicitly requested and warned. |
 | FR-016 | Capture microphone and application tracks in one session. | MUST | IMPLEMENTED / UNVERIFIED | CaptureMode.DualLoopbackAndMic | Both real channels are playable; measure alignment/drift against a timed reference. |
 | FR-017 | Select and validate audio source and required target. | MUST | VERIFIED | AvailableCaptureModes; SelectedApp; StartCaptureCommand | Application-only without a target is rejected before capture; microphone mode does not require a target. |
 | FR-018 | Display actual recording and processing state. | MUST | PARTIAL | IsRecording; JobProgressEvent; PresentationLabels | Engine/job events drive recording/stopping/processing states without fabricated percentages. |
-| FR-019 | Display elapsed capture duration. | MUST | IMPLEMENTED / UNVERIFIED | Recording stopwatch and DispatcherTimer | UI duration differs by at most 2 seconds from a timed 60-second recording (proposed tolerance). |
+| FR-019 | Display elapsed capture duration. | MUST | IMPLEMENTED / UNVERIFIED | Capture session clock and DispatcherTimer | UI duration differs by at most 2 seconds from a timed 60-second recording (proposed tolerance). |
 | FR-020 | Display measured audio levels and capture warnings. | MUST | IMPLEMENTED / UNVERIFIED | CaptureHealthEvent; RemoteVuPercent; LocalVuPercent | Sound/silence changes only the matching channel meter; silence/backlog warnings are observable. |
 | FR-021 | Stop capture safely and drain audio writers. | MUST | PARTIAL | StopCaptureAsync; MainWindow.OnClosing; CrashSafePcmWriter | Stop/close during start, record and stop preserve recoverable PCM/meta and prevent a second session. |
 | FR-022 | Import supported audio or video with audio. | MUST | PARTIAL | ImportAudioFileCommand; MediaFoundationEncoderService | WAV/MP3/M4A/MP4 import within duration limit; empty, unsupported and overlong input fails visibly. |
@@ -161,7 +161,7 @@ audit](docs/CURRENT_STATE_AUDIT.md) for measured evidence and limitations.
 | FR-066 | Pass user glossary terms to existing transcription requests. | SHOULD | PARTIAL | BuildGlossary; StructuredGlossary; Soniox context | Entered terms reach request context; measure real accuracy rather than promising it. |
 | FR-067 | Support existing optional hybrid-room local diarization. | COULD | IMPLEMENTED / UNVERIFIED | LocalMultiSpeaker; AsyncSttOptions; live coordinator | Room mode enables local diarization; normal dual mode retains configured local-user mapping. |
 | FR-068 | Export raw recorded audio tracks as WAV. | COULD | PARTIAL | ExportRecordedWavCommand; WrapPcmToWav | Existing PCM/meta yield valid WAV; imported meetings without raw tracks disable the action. |
-| FR-069 | Retain configurable automatic post-transcript reporting. | COULD | PARTIAL | AutoGenerateReport; JobOrchestrator | Manual mode makes no report call until requested; automatic/recovery billable behavior is disclosed and policy-tested before release. |
+| FR-069 | Require explicit authorization for post-transcript reporting while retaining legacy settings compatibility. | MUST | VERIFIED | requestReport; JobOrchestrator; legacy AutoGenerateReport ignored | Automatic setting and startup recovery make zero report calls; only the explicit analysis action authorizes generation; existing valid reports are retained. |
 
 ## Sprint 1.1 - Branding and localization
 
@@ -198,10 +198,10 @@ results. Existing code defaults and executed test results are identified separat
 | NFR-010 | Preserve MVVM and existing service architecture. | MUST | VERIFIED | Project references; ViewModels; Core interfaces | Release builds; WPF references Core, Core has no WPF reference and no second app/database/runtime is introduced. |
 | NFR-011 | Provide accessible keyboard and screen-reader operation. | MUST | PARTIAL | Focusable WPF controls; automation labels | Keyboard reaches every action with visible focus; inspect screen-reader names/order and normal text contrast >=4.5:1. |
 | NFR-012 | Keep verification reproducible without paid APIs. | MUST | VERIFIED | MeetingAssistant.Tests; temporary SQLite; provider doubles | On documented Windows/.NET 10 environment all native and portable tests pass without paid requests; fixture screenshots are labeled. |
-| NFR-013 | Avoid LLM calls for ordinary desktop operations. | MUST | PARTIAL | Local views/projections; explicit report queue | Instrument IReportProvider: navigation/search/rename/playback/export/language switching make zero calls; disclose automatic/recovery exceptions separately. |
+| NFR-013 | Avoid LLM calls for ordinary desktop operations. | MUST | PARTIAL | Local views/projections; explicit report queue | Instrument IReportProvider: navigation/search/rename/playback/export/language switching make zero calls; recording, validation and startup recovery make zero OpenAI calls. |
 | NFR-014 | Enforce configurable input and output token budgets. | MUST | NOT IMPLEMENTED | Planned AppSettings/OpenAI preflight extension | Proposed initial policy: 8000 estimated total input tokens including prompt/schema reserve and 2000 output tokens, subject to validated model support; invalid/oversize input prevents submission. |
 | NFR-015 | Cache with complete input and policy identity. | MUST | PARTIAL | Fingerprint; WriteReportAsync; meeting_reports | Same input/model/prompt/schema/preprocessing versions reuse results; changing any identity consistently invalidates cache and stale warning. |
-| NFR-016 | Prevent duplicate concurrent analysis submissions. | MUST | PARTIAL | JobOrchestrator._scheduled; async commands; pending guard | 10 simultaneous requests for one meeting cause <=1 provider call while pending; failures/cancellation release guards safely. |
+| NFR-016 | Prevent duplicate concurrent analysis submissions. | MUST | VERIFIED | JobOrchestrator._scheduled; async commands; pending guard | 10 simultaneous requests for one meeting cause <=1 provider call while pending; failures/cancellation release guards safely. |
 | NFR-017 | Measure actual token usage and separate provider costs. | MUST | NOT IMPLEMENTED | Planned result/persistence/diagnostic usage metadata | Persist returned input/output/total usage, model, outcome and rate timestamp; label estimates and account Soniox audio separately. |
 | NFR-018 | Bound Soniox dependency errors and retries. | MUST | PARTIAL | Soniox adapters; JobOrchestrator | Test auth/rate-limit/network/timeout/deletion and cancellation; preserve local audio/job IDs and disclose reconnect gaps under a total retry budget. |
 | NFR-019 | Bound OpenAI failures while retaining transcripts. | MUST | PARTIAL | OpenAiGpt54MiniProvider; report failure branch | Auth/timeout/refusal/truncation/invalid JSON shows report failure and retains transcript; explicit retries cannot loop or silently duplicate billing. |
@@ -258,3 +258,17 @@ Previous baseline: **69 FR / 24 NFR**. Sprint 1.1 adds **10 FR / 11 NFR** withou
 | NOT IMPLEMENTED | 0 | 6 | 6 |
 | BLOCKED | 1 | 0 | 1 |
 | **Total** | **79** | **35** | **114** |
+
+## Sprint 2 evidence boundary (5 December 2026)
+
+No new FR/NFR identifiers or database columns are introduced. Recording lifecycle,
+local audio integrity and recovery are implemented in the existing services. See
+[the Sprint 2 report](docs/SPRINT_2_IMPLEMENTATION_REPORT.md) for actual tests,
+modified files, provider policy and remaining acceptance. FR-069 now reflects the
+explicit sprint instruction overriding legacy automatic analysis. Existing stored
+settings remain readable; the legacy value cannot authorize an OpenAI request.
+FR-004 is PARTIAL because automated engine cleanup is covered while actual WPF
+close/device timing remains manual. NFR-016 is VERIFIED within the ten-concurrent
+controlled-provider scenario; this does not certify provider-side idempotency after
+a process crash. FR-014-FR-016, FR-019-FR-024 and NFR-005/NFR-009 retain hardware
+or broader acceptance gaps; synthetic captures cannot close those gates.

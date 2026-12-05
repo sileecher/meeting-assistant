@@ -54,7 +54,8 @@ public partial class MainViewModel
     public bool HasTasks => _savedTasks.Count > 0;
     public bool HasReport => _loadedReport is not null && HasLoadedMeeting();
     public bool RequiresApplication => SelectedCaptureMode != CaptureMode.MicOnly;
-    public bool CanSetup => !IsRecording && !StartCaptureCommand.IsRunning && !ImportAudioFileCommand.IsRunning;
+    public bool HasRecordingSession => IsRecording || _activeRecordingMeeting is not null;
+    public bool CanSetup => _activeRecordingMeeting is null && !IsRecording && !StartCaptureCommand.IsRunning && !StopCaptureCommand.IsRunning && !ImportAudioFileCommand.IsRunning;
     public bool CanAnalyze => HasLoadedMeeting() && SelectedMeeting is { } m && !_pendingAnalysis.Contains(m.Id)
         && m.Status is not (MeetingStatus.Encoding or MeetingStatus.Transcribing or MeetingStatus.Summarizing or MeetingStatus.NoSpeech or MeetingStatus.Live);
     public bool CanExport => HasLoadedMeeting() && !IsDetailLoading;
@@ -85,8 +86,16 @@ public partial class MainViewModel
         TasksView.Filter = value => value is SavedTask t
             && (TaskAssignee == "All" || t.AssigneeKey == TaskAssignee)
             && $"{t.Row.Text} {t.Row.Assignee} {t.Row.DueDate} {t.Meeting.Title}".Contains(TaskSearch.Trim(), StringComparison.CurrentCultureIgnoreCase);
-        ((INotifyPropertyChanged)StartCaptureCommand).PropertyChanged += (_, _) => OnPropertyChanged(nameof(CanSetup));
-        ((INotifyPropertyChanged)ImportAudioFileCommand).PropertyChanged += (_, _) => OnPropertyChanged(nameof(CanSetup));
+        ((INotifyPropertyChanged)StartCaptureCommand).PropertyChanged += (_, _) => NotifySetupAvailability();
+        ((INotifyPropertyChanged)StopCaptureCommand).PropertyChanged += (_, _) => NotifySetupAvailability();
+        ((INotifyPropertyChanged)ImportAudioFileCommand).PropertyChanged += (_, _) => NotifySetupAvailability();
+    }
+
+    private void NotifySetupAvailability()
+    {
+        OnPropertyChanged(nameof(CanSetup));
+        StartCaptureCommand.NotifyCanExecuteChanged();
+        ImportAudioFileCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnApplicationLanguageChanged(string value)
@@ -120,7 +129,7 @@ public partial class MainViewModel
         StatusText = AppText.TranslateMessage(StatusText);
         WarningBanner = string.IsNullOrEmpty(WarningBanner) ? WarningBanner : AppText.TranslateMessage(WarningBanner);
         ProcessingMessage = AppText.TranslateMessage(ProcessingMessage);
-        if (IsRecording) StatusText = AppText.Format("Message101", ActiveAudioSource);
+        if (IsRecording && !StopCaptureCommand.IsRunning) StatusText = AppText.Format("Message101", ActiveAudioSource);
         PlaybackTimeText = AppText.TranslateMessage(PlaybackTimeText);
         RefreshApiKeysBadge();
         foreach (var speaker in ActiveSpeakers.Concat(FilteredSpeakers)) speaker.RefreshLanguage();
@@ -157,11 +166,14 @@ public partial class MainViewModel
         {
             CurrentPage = "Active";
             _recordingTimer ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromSeconds(1),
-                System.Windows.Threading.DispatcherPriority.Background, (_, _) => RecordingDurationText = _recordingClock.Elapsed.ToString(@"hh\:mm\:ss"), Application.Current.Dispatcher);
+                System.Windows.Threading.DispatcherPriority.Background, (_, _) => RecordingDurationText = TimeSpan.FromMilliseconds(_captureEngine.ElapsedDurationMs).ToString(@"hh\:mm\:ss"), Application.Current.Dispatcher);
             _recordingTimer.Start();
         }
         else { _recordingTimer?.Stop(); _recordingClock.Stop(); CurrentPage = "Detail"; }
         OnPropertyChanged(nameof(CanSetup));
+        OnPropertyChanged(nameof(HasRecordingSession));
+        StartCaptureCommand.NotifyCanExecuteChanged();
+        ImportAudioFileCommand.NotifyCanExecuteChanged();
         NotifyDetail();
     }
 
@@ -176,13 +188,13 @@ public partial class MainViewModel
 
     [RelayCommand] private void Navigate(string page)
     {
-        CurrentPage = page == "New" && IsRecording ? "Active" : page;
+        CurrentPage = page == "New" && HasRecordingSession ? "Active" : page;
         if (CurrentPage == "New") WarningBanner = RequiresApplication ? AppText.TranslateMessage(SelectedApp?.WarningMessage) : null;
     }
     [RelayCommand] private void ReturnToRecording() => CurrentPage = "Active";
     [RelayCommand] private void OpenMeeting(MeetingRecord? meeting)
     {
-        if (IsRecording) { CurrentPage = "Active"; return; }
+        if (HasRecordingSession) { CurrentPage = "Active"; return; }
         if (meeting is null) return;
         SelectedMeeting = meeting;
         CurrentPage = "Detail";

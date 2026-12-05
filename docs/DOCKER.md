@@ -112,3 +112,14 @@ on the Windows .NET 10 host with the net10.0 portable target. This is useful
 cross-platform compilation/isolation evidence, but is not Linux runtime evidence.
 Run the two Compose build/run commands on an already available Linux Docker engine
 and record image digest, exit codes and test results before upgrading acceptance.
+
+## Sprint 2 portable regression update
+
+The portable project now links Audio/AudioIntegrity.cs (pure .NET local structural
+checks only) and includes AudioIntegrityTests. The default-deny context adds only
+that explicit production source. No capture framework, device, codec, provider
+implementation or credentials enter the portable test image. Twenty portable
+executions pass on the Windows host with locked restore. Compose config still
+passes; Docker version still fails server access at dockerDesktopLinuxEngine.
+No image was built or run, no engine was started, and Linux runtime evidence stays
+pending. Existing Dockerfile, pinned digest and isolation controls are preserved.

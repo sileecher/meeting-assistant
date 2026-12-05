@@ -10,7 +10,7 @@ public sealed record CaptureStartOptions(
     CaptureMode Mode,
     AppTargetInfo? TargetApp,
     string? MicrophoneDeviceId = null,
-    bool FallbackToSystemLoopbackIfUnsupported = true);
+    bool FallbackToSystemLoopbackIfUnsupported = false);
 
 public sealed record ChannelHealthSnapshot(
     AudioChannelKind Channel,
@@ -27,7 +27,8 @@ public sealed record CaptureSessionResult(
     string MeetingId,
     long StartQpcTicks,
     long DurationMs,
-    IReadOnlyList<RecordedTrackMetadata> Tracks);
+    IReadOnlyList<RecordedTrackMetadata> Tracks,
+    bool Interrupted = false);
 
 /// <summary>
 /// Central WASAPI dual-channel capture engine:
@@ -43,7 +44,9 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
 
     private readonly AppSettings _settings;
     private readonly AppProcessEnumerator _processEnumerator;
-    private readonly AudioDeviceWatcher _deviceWatcher;
+    private readonly AudioDeviceWatcher? _deviceWatcher;
+    private readonly Func<AudioChannelKind, string?, IAudioTrackCapturer>? _trackFactory;
+    private bool _disposed;
     private readonly ILogger<WasapiDualCaptureEngine> _logger;
 
     private readonly Dictionary<AudioChannelKind, IAudioTrackCapturer> _capturers = new();
@@ -58,26 +61,31 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
     private long _sessionStartQpc;
     private int? _watchedTargetPid;
     private volatile bool _isRunning;
+    private volatile bool _interrupted;
 
     public bool IsRunning => _isRunning;
+    public long ElapsedDurationMs => _isRunning ? (long)Stopwatch.GetElapsedTime(_sessionStartQpc).TotalMilliseconds : 0;
 
     public event EventHandler<AudioChunk>? LiveAudioChunkAvailable;
     public event EventHandler<CaptureHealthEvent>? HealthUpdated;
     public event EventHandler<string>? WarningRaised;
     public event EventHandler? DurationLimitReached;
+    public event EventHandler? RecordingInterrupted;
 
     public WasapiDualCaptureEngine(
         AppSettings settings,
         AppProcessEnumerator processEnumerator,
-        AudioDeviceWatcher deviceWatcher,
-        ILogger<WasapiDualCaptureEngine> logger)
+        AudioDeviceWatcher? deviceWatcher,
+        ILogger<WasapiDualCaptureEngine> logger,
+        Func<AudioChannelKind, string?, IAudioTrackCapturer>? trackFactory = null)
     {
         _settings = settings;
         _processEnumerator = processEnumerator;
         _deviceWatcher = deviceWatcher;
         _logger = logger;
 
-        _deviceWatcher.DeviceChanged += OnAudioDeviceChanged;
+        _trackFactory = trackFactory;
+        if (_deviceWatcher is not null) _deviceWatcher.DeviceChanged += OnAudioDeviceChanged;
     }
 
     public async Task StartAsync(CaptureStartOptions options, CancellationToken ct = default)
@@ -90,7 +98,10 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
         catch
         {
             if (!_isRunning)
+            {
                 await CompleteTracksAsync().ConfigureAwait(false);
+                _activeOptions = null;
+            }
             throw;
         }
         finally
@@ -101,12 +112,29 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
 
     private async Task StartCaptureAsync(CaptureStartOptions options, CancellationToken ct)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (_isRunning)
             throw new InvalidOperationException(AppText.Get("Message018"));
 
+        ct.ThrowIfCancellationRequested();
+        if (options.Mode == CaptureMode.FileImport || !Enum.IsDefined(options.Mode) ||
+            string.IsNullOrWhiteSpace(options.MeetingId) || Path.GetFileName(options.MeetingId) != options.MeetingId || options.MeetingId is "." or "..")
+            throw new InvalidOperationException(AppText.Get("Recording.StartFailed"));
+        if (options.Mode != CaptureMode.MicOnly)
+        {
+            if (options.TargetApp is null) throw new InvalidOperationException(AppText.Get("Message092"));
+            try
+            {
+                using var target = Process.GetProcessById(options.TargetApp.RootPid);
+                if (target.HasExited) throw new InvalidOperationException();
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            { throw new InvalidOperationException(AppText.Get("Recording.TargetUnavailable"), ex); }
+        }
         _activeOptions = options;
+        _interrupted = false;
         _sessionStartQpc = Stopwatch.GetTimestamp();
-        _watchedTargetPid = options.TargetApp?.RootPid;
+        _watchedTargetPid = options.Mode == CaptureMode.MicOnly ? null : options.TargetApp?.RootPid;
 
         var sessionDir = Path.Combine(_settings.RecordingsDirectory, options.MeetingId);
         Directory.CreateDirectory(sessionDir);
@@ -131,6 +159,9 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
             await StartMicCapturerAsync(micChannel, options.MicrophoneDeviceId, sessionDir, ct).ConfigureAwait(false);
         }
 
+        ct.ThrowIfCancellationRequested();
+        if (_capturers.Values.Any(c => !c.IsCapturing))
+            throw new InvalidOperationException(AppText.Get("Recording.StartFailed"));
         _isRunning = true;
         _monitorCts = new CancellationTokenSource();
         _monitorTask = Task.Run(() => HealthAndProcessWatchLoopAsync(_monitorCts.Token), CancellationToken.None);
@@ -168,13 +199,15 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
 
     private async Task StartMicCapturerAsync(AudioChannelKind channel, string? deviceId, string sessionDir, CancellationToken ct)
     {
-        var micCapturer = new MicrophoneTrackCapturer(channel, deviceId);
+        var micCapturer = _trackFactory?.Invoke(channel, deviceId) ?? new MicrophoneTrackCapturer(channel, deviceId);
         var fileName = channel == AudioChannelKind.Single ? "single.pcm" : "local.pcm";
         var pcmPath = Path.Combine(sessionDir, fileName);
         var writer = new CrashSafePcmWriter(channel, pcmPath, _sessionStartQpc);
 
         AttachTrack(channel, micCapturer, writer);
-        await micCapturer.StartAsync(_sessionStartQpc, ct).ConfigureAwait(false);
+        try { await micCapturer.StartAsync(_sessionStartQpc, ct).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is not OperationCanceledException && _trackFactory is null)
+        { throw new InvalidOperationException(AppText.Get("Recording.MicrophoneUnavailable"), ex); }
     }
 
     private void AttachTrack(AudioChannelKind channel, IAudioTrackCapturer capturer, CrashSafePcmWriter writer)
@@ -200,15 +233,11 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
         {
             _writers.TryGetValue(chunk.Channel, out writer);
             _health.TryGetValue(chunk.Channel, out health);
+            if (writer is null) return;
+            health?.RecordChunk(chunk.Pcm16kMonoBytes.Length, chunk.RmsLevel);
+            if (!writer.TryEnqueue(chunk) && health?.FlagWriteBacklog() == true)
+                WarningRaised?.Invoke(this, AppText.Format("Message021", AppText.Channel(chunk.Channel)));
         }
-
-        // Branch 1: Crash-safe non-blocking disk write off the WASAPI thread.
-        if (writer is not null && !writer.TryEnqueue(chunk) && health?.FlagWriteBacklog() == true)
-            WarningRaised?.Invoke(this, AppText.Format("Message021", AppText.Channel(chunk.Channel)));
-
-        // Update health state
-        if (health is not null)
-            health.RecordChunk(chunk.Pcm16kMonoBytes.Length, chunk.RmsLevel);
 
         // Branch 2: Real-time live translation fan-out.
         LiveAudioChunkAvailable?.Invoke(this, chunk);
@@ -222,7 +251,7 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
         _logger.LogWarning(ex, "Audio capture faulted on channel {Channel}", capturer.Channel);
         WarningRaised?.Invoke(this, AppText.Format("Message022", AppText.Channel(capturer.Channel), (ex.Message)));
 
-        _ = Task.Run(() => TryRecoverChannelAsync(capturer.Channel));
+        RequestInterruption();
     }
 
     private void OnAudioDeviceChanged(object? sender, AudioDeviceChangeEvent e)
@@ -230,76 +259,25 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
         if (!_isRunning)
             return;
 
-        if (e.Reason.StartsWith("DefaultDeviceChanged", StringComparison.Ordinal) ||
-            e.Reason.StartsWith("DeviceStateChanged", StringComparison.Ordinal))
+        bool usesMicrophone = _activeOptions?.Mode is CaptureMode.MicOnly or CaptureMode.DualLoopbackAndMic;
+        bool relevantDefault = e.Flow == NAudio.CoreAudioApi.DataFlow.Capture &&
+            string.IsNullOrWhiteSpace(_activeOptions?.MicrophoneDeviceId);
+        bool relevantDevice = string.IsNullOrWhiteSpace(_activeOptions?.MicrophoneDeviceId) ||
+            e.DeviceId == _activeOptions?.MicrophoneDeviceId;
+        if (usesMicrophone && ((relevantDefault && e.Reason.StartsWith("DefaultDeviceChanged", StringComparison.Ordinal)) ||
+            (relevantDevice && (e.Reason.StartsWith("DeviceStateChanged", StringComparison.Ordinal) || e.Reason == "DeviceRemoved"))))
         {
             _logger.LogInformation("Core Audio device event during capture: {Reason} ({Flow})", e.Reason, e.Flow);
             WarningRaised?.Invoke(this, AppText.Format("Message023", (e.Reason)));
-            var micChannel = _activeOptions?.Mode == CaptureMode.MicOnly ? AudioChannelKind.Single : AudioChannelKind.LocalMic;
-            _ = Task.Run(() => TryRecoverChannelAsync(micChannel));
+            WarningRaised?.Invoke(this, AppText.Get("Recording.Interrupted"));
+            RequestInterruption();
         }
     }
 
-    private async Task TryRecoverChannelAsync(AudioChannelKind channel)
+    private void RequestInterruption()
     {
-        if (!_isRunning || !await _lifecycle.WaitAsync(0).ConfigureAwait(false))
-            return;
-
-        try
-        {
-            if (!_isRunning || _activeOptions is null)
-                return;
-            await Task.Delay(500).ConfigureAwait(false);
-            IAudioTrackCapturer? oldCapturer;
-            lock (_stateLock)
-            {
-                _capturers.TryGetValue(channel, out oldCapturer);
-            }
-
-            if (oldCapturer is null)
-                return;
-            oldCapturer.ChunkCaptured -= OnTrackChunkCaptured;
-            oldCapturer.CaptureFaulted -= OnTrackCaptureFaulted;
-            await oldCapturer.DisposeAsync().ConfigureAwait(false);
-
-            IAudioTrackCapturer? replacement = null;
-            if (oldCapturer is SystemLoopbackTrackCapturer)
-                replacement = new SystemLoopbackTrackCapturer();
-            else if (channel == AudioChannelKind.RemoteLoopback && _activeOptions.TargetApp is not null)
-            {
-                var newPid = _processEnumerator.FindRootPidByProcessName(_activeOptions.TargetApp.ProcessName);
-                if (newPid.HasValue && AppProcessEnumerator.IsProcessLoopbackSupportedOnCurrentOs())
-                {
-                    _watchedTargetPid = newPid.Value;
-                    replacement = new ProcessLoopbackTrackCapturer(newPid.Value);
-                    WarningRaised?.Invoke(this, AppText.Format("Message024", (_activeOptions.TargetApp.ProcessName), (newPid.Value)));
-                }
-            }
-            else if (channel is AudioChannelKind.LocalMic or AudioChannelKind.Single)
-            {
-                replacement = new MicrophoneTrackCapturer(channel, _activeOptions.MicrophoneDeviceId);
-            }
-
-            if (replacement is not null)
-            {
-                replacement.ChunkCaptured += OnTrackChunkCaptured;
-                replacement.CaptureFaulted += OnTrackCaptureFaulted;
-                lock (_stateLock)
-                {
-                    _capturers[channel] = replacement;
-                }
-                await replacement.StartAsync(_sessionStartQpc).ConfigureAwait(false);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to recover capture channel {Channel}", channel);
-            WarningRaised?.Invoke(this, AppText.Format("Message025", AppText.Channel(channel), (ex.Message)));
-        }
-        finally
-        {
-            _lifecycle.Release();
-        }
+        _interrupted = true;
+        RecordingInterrupted?.Invoke(this, EventArgs.Empty);
     }
 
     private async Task HealthAndProcessWatchLoopAsync(CancellationToken ct)
@@ -314,6 +292,14 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
                 tickCount++;
+                bool writerFailed;
+                lock (_stateLock) writerFailed = _writers.Values.Any(w => w.Failure is not null);
+                if (writerFailed)
+                {
+                    WarningRaised?.Invoke(this, AppText.Get("Recording.StopFailed"));
+                    RequestInterruption();
+                    return;
+                }
                 if (!limitRaised && Stopwatch.GetElapsedTime(_sessionStartQpc) >= durationLimit)
                 {
                     limitRaised = true;
@@ -357,7 +343,7 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
                     if (exited)
                     {
                         WarningRaised?.Invoke(this, AppText.Format("Message028", (_activeOptions.TargetApp.ProcessName), (_watchedTargetPid)));
-                        _ = Task.Run(() => TryRecoverChannelAsync(AudioChannelKind.RemoteLoopback));
+                        RequestInterruption();
                     }
                 }
             }
@@ -382,12 +368,15 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
             _activeOptions = null;
             _monitorCts?.Cancel();
             if (_monitorTask is not null)
-                await _monitorTask.ConfigureAwait(false);
+            {
+                try { await _monitorTask.ConfigureAwait(false); }
+                catch (Exception ex) { _logger.LogWarning(ex, "Capture monitor stopped unexpectedly"); }
+            }
             _monitorCts?.Dispose();
             _monitorCts = null;
 
             var tracks = await CompleteTracksAsync().ConfigureAwait(false);
-            return new CaptureSessionResult(meetingId, _sessionStartQpc, durationMs, tracks);
+            return new CaptureSessionResult(meetingId, _sessionStartQpc, durationMs, tracks, _interrupted);
         }
         finally
         {
@@ -430,10 +419,18 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
             }
             catch (Exception ex)
             {
+                _interrupted = true;
                 _logger.LogError(ex, "Audio writer failed for {Path}", w.PcmPath);
                 WarningRaised?.Invoke(this, AppText.Get("Message029"));
-                tracks.AddRange(CrashSafePcmWriter.RecoverTracks(Path.GetDirectoryName(w.PcmPath)!)
-                    .Where(track => track.PcmPath == w.PcmPath));
+                try
+                {
+                    tracks.AddRange(CrashSafePcmWriter.RecoverTracks(Path.GetDirectoryName(w.PcmPath)!)
+                        .Where(track => track.PcmPath == w.PcmPath));
+                }
+                catch (Exception recoveryError)
+                {
+                    _logger.LogWarning(recoveryError, "Track remains on disk for manual recovery");
+                }
             }
         }
         return tracks;
@@ -441,9 +438,11 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        _deviceWatcher.DeviceChanged -= OnAudioDeviceChanged;
-        if (_isRunning)
-            await StopAsync().ConfigureAwait(false);
+        await _lifecycle.WaitAsync().ConfigureAwait(false);
+        try { _disposed = true; }
+        finally { _lifecycle.Release(); }
+        if (_deviceWatcher is not null) _deviceWatcher.DeviceChanged -= OnAudioDeviceChanged;
+        await StopAsync().ConfigureAwait(false);
     }
 
     private sealed class ChannelHealthState

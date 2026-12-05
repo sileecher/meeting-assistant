@@ -6,7 +6,7 @@ real-device or live-provider testing.
 ## Automated and inspected
 
 - [x] Release solution build succeeds with .NET 10; zero warnings/errors.
-- [x] Original 19 regressions retained; current suites pass 32 Windows and 10 portable executions.
+- [x] Original 19 regressions retained; current suites pass 58 Windows and 20 portable executions.
 - [x] Actual application startup and empty dashboard inspected.
 - [x] Main navigation changes page without replacing session services.
 - [x] Setup rejects blank title and missing target application before capture.
@@ -77,3 +77,38 @@ The prior fixture used the production App constructor, which could schedule star
 this was discovered and fixed in Sprint 1.1. Final tests use a plain test Application
 with production startup/recovery suppressed. Existing fixture images are never real
 recording or live-provider evidence. See [Sprint 1.1 report](SPRINT_1_1_IMPLEMENTATION_REPORT.md).
+
+## Sprint 2 recording/lifecycle verification
+
+- [x] One capture at a time; duplicate start rejected and concurrent stop disposes once.
+- [x] Cancelled/failed initialization releases resources in injected-capture tests.
+- [x] Every concurrent writer completion waits for queued samples and closed handles.
+- [x] Stop result and pending metadata survive a persistence failure by implementation;
+  setup remains blocked and Stop can retry. Actual denied/full-disk UI acceptance is pending below.
+- [x] Invalid modes/paths and inactive stop cannot create a running session.
+- [x] Silent synthetic WAV accepted; empty, corrupt, truncated, missing and unsupported rejected.
+- [x] Sidecar/sample-count/meeting-association checks run before provider upload.
+- [x] Interrupted odd trailing PCM sample is salvaged into a new file; original retained.
+- [x] Reopened isolated SQLite recovers interrupted audio and preserves existing reports.
+- [x] Legacy automatic-report setting cannot authorize analysis; recovery calls no providers.
+- [x] Concurrent transcription and ten pending analysis requests do not duplicate calls.
+- [x] Optional live-caption stop drains pending persistence and disposes other streams
+  even after one disconnect fails (provider double only).
+- [x] Policy text on Home/setup discloses automatic configured Soniox batch and explicit OpenAI.
+- [x] All 361 bilingual keys/placeholders and resource references match; new Turkish
+  characters and runtime recording-message translation are tested.
+- [ ] Real microphone/application/dual capture, process isolation and device/target loss.
+- [ ] Real repeated stop, close during start/stop/import, persisted restart and denied/full disk.
+- [ ] Measure 60-minute timing/drift, real meters, silent audio warnings and buffer pressure.
+- [ ] Verify navigation and runtime language changes during an actual recording.
+- [ ] Verify installed MP3/M4A/MP4 codecs and native import dialogs; standard PCM/float WAV
+  is the currently structurally validated WAV subset.
+- [ ] Audible play/pause/stop/seek and speaker samples on real output hardware.
+- [ ] Run portable Docker build/tests when the existing Linux engine is available.
+
+No real microphone or computer audio was captured during Sprint 2 automated checks.
+Actual foreground interaction remains pending a separately suitable test session.
+
+- [x] Final review regression: microphone-only capture ignores a retained unavailable
+  application selection and does not interrupt at the process-watch interval.
+  This uses an injected microphone double, not physical device acceptance.

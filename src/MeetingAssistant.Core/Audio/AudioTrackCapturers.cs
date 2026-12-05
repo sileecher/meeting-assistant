@@ -290,9 +290,7 @@ public sealed class ProcessLoopbackTrackCapturer : IAudioTrackCapturer
 
     public async Task StopAsync()
     {
-        if (!IsCapturing)
-            return;
-
+        // Initialization may allocate COM resources before IsCapturing becomes true.
         IsCapturing = false;
         _cts?.Cancel();
         _sampleReadyEvent?.Set();
@@ -331,6 +329,7 @@ public sealed class MicrophoneTrackCapturer : IAudioTrackCapturer
 {
     private readonly string? _deviceId;
     private WasapiCapture? _capture;
+    private MMDevice? _device;
     private long _samplesCaptured;
 
     public AudioChannelKind Channel { get; }
@@ -350,6 +349,7 @@ public sealed class MicrophoneTrackCapturer : IAudioTrackCapturer
         if (IsCapturing)
             return Task.CompletedTask;
 
+        ct.ThrowIfCancellationRequested();
         _samplesCaptured = 0;
         MMDevice device;
         using (var enumerator = new MMDeviceEnumerator())
@@ -359,6 +359,7 @@ public sealed class MicrophoneTrackCapturer : IAudioTrackCapturer
                 : enumerator.GetDevice(_deviceId);
         }
 
+        _device = device;
         _capture = new WasapiCapture(device);
         _capture.DataAvailable += OnDataAvailable;
         _capture.RecordingStopped += OnRecordingStopped;
@@ -406,6 +407,8 @@ public sealed class MicrophoneTrackCapturer : IAudioTrackCapturer
             _capture.Dispose();
             _capture = null;
         }
+        _device?.Dispose();
+        _device = null;
         IsCapturing = false;
         return Task.CompletedTask;
     }
@@ -432,6 +435,7 @@ public sealed class SystemLoopbackTrackCapturer : IAudioTrackCapturer
         if (IsCapturing)
             return Task.CompletedTask;
 
+        ct.ThrowIfCancellationRequested();
         _samplesCaptured = 0;
         _capture = new WasapiLoopbackCapture();
         _capture.DataAvailable += OnDataAvailable;

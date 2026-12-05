@@ -59,7 +59,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
 
     public bool EnqueueMeeting(string meetingId, bool requestReport = false)
     {
-        if (!_scheduled.TryAdd(meetingId, 0))
+        if (Volatile.Read(ref _disposed) != 0 || !_scheduled.TryAdd(meetingId, 0))
             return false;
         if (_queue.Writer.TryWrite((meetingId, requestReport)))
             return true;
@@ -77,7 +77,14 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 if (!await RecoverRecordingAsync(meeting, ct).ConfigureAwait(false))
                     continue;
             }
-            EnqueueMeeting(meeting.Id);
+            else if (meeting.Status is MeetingStatus.Encoding or MeetingStatus.Transcribing or MeetingStatus.Summarizing)
+            {
+                var status = meeting.TranscriptSource == TranscriptSourceMode.AsyncRefined
+                    ? MeetingStatus.TranscriptReady : MeetingStatus.Recorded;
+                await SetStatusAsync(meeting, status, AppText.Get("Recording.Recovered"), ct,
+                    AppText.Get("Recording.Recovered")).ConfigureAwait(false);
+            }
+            // Startup is local recovery only. A user action resumes provider work.
         }
     }
 
@@ -98,6 +105,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
         meeting.AudioTracksJson = JsonSerializer.Serialize(tracks);
         meeting.DurationMs = tracks.Max(t => t.TotalSamplesWritten * 1000 / t.SampleRate);
         meeting.Status = MeetingStatus.Recorded;
+        meeting.ErrorMessage = AppText.Get("Recording.Recovered");
         await _repository.UpsertMeetingAsync(meeting, ct).ConfigureAwait(false);
         Notify(meeting, AppText.Format("Message035", (tracks.Count)));
         return true;
@@ -126,7 +134,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
 
     public async Task ProcessMeetingAsync(string meetingId, CancellationToken ct = default, bool requestReport = false)
     {
-        if (!_scheduled.TryAdd(meetingId, 0))
+        if (Volatile.Read(ref _disposed) != 0 || !_scheduled.TryAdd(meetingId, 0))
             return;
         await RunScheduledAsync(meetingId, requestReport, ct).ConfigureAwait(false);
     }
@@ -182,7 +190,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
             }
 
             if (meeting.Status == MeetingStatus.NoSpeech ||
-                (!requestReport && !_settings.AutoGenerateReport && meeting.Status != MeetingStatus.Summarizing))
+                !requestReport)
                 return;
             if (!string.IsNullOrWhiteSpace(access.OpenAiApiKey))
                 await WriteReportAsync(meeting, ct).ConfigureAwait(false);
@@ -216,18 +224,20 @@ public sealed class JobOrchestrator : IAsyncDisposable
         foreach (var track in tracks)
         {
             ct.ThrowIfCancellationRequested();
+            AudioIntegrity.ValidateAssociation(_settings.RecordingsDirectory, meeting.Id, track);
             if (File.Exists(track.EncodedM4aPath))
             {
+                _encoder.ValidateMedia(track.EncodedM4aPath!);
                 usableTracks.Add(track);
                 continue;
             }
             if (!File.Exists(track.PcmPath))
                 throw new FileNotFoundException(AppText.Format("Message044", AppText.Channel(track.Channel)));
-            if (new FileInfo(track.PcmPath).Length < 2)
-                continue;
+            AudioIntegrity.ValidatePcm(track);
 
             var output = track.EncodedM4aPath ?? Path.ChangeExtension(track.PcmPath, ".m4a");
             _encoder.EncodePcmToAacM4a(track.PcmPath, output, track.SampleRate);
+            _encoder.ValidateMedia(output);
             usableTracks.Add(track with { EncodedM4aPath = output });
         }
 
