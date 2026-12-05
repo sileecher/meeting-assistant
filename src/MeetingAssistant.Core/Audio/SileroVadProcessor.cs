@@ -56,7 +56,7 @@ public sealed class SileroVadProcessor : IDisposable
     public float EvaluateFrame(ReadOnlySpan<float> samples512)
     {
         if (samples512.Length != FrameSamples)
-            throw new ArgumentException($"Silero VAD requires exactly {FrameSamples} float samples (32ms @ 16kHz).");
+            throw new ArgumentException(AppText.Format("Message017", (FrameSamples)));
 
         if (_session is null)
             return ComputeEnergyFallbackProbability(samples512);

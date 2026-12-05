@@ -133,7 +133,7 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
     {
         var apiKey = _secretStore.Load().SonioxApiKey;
         if (string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("Soniox API anahtarı yapılandırılmamış (SONIOX_API_KEY veya Ayarlar).");
+            throw new InvalidOperationException(AppText.Get("Message069"));
 
         SetState(RealtimeConnectionState.Connecting);
 
@@ -377,7 +377,7 @@ public sealed class SonioxRealtimeV6Client : IRealtimeTranslationProvider
             !string.IsNullOrWhiteSpace(errProp.GetString()))
         {
             var code = root.TryGetProperty("error_code", out var codeProp) ? codeProp.ToString() : "unknown";
-            return (null, $"Soniox error ({code}): {errProp.GetString()}");
+            return (null, AppText.Format("SonioxError", code, errProp.GetString()));
         }
 
         bool finished = root.TryGetProperty("finished", out var finProp) && finProp.ValueKind == JsonValueKind.True;

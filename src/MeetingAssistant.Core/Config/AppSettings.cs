@@ -4,6 +4,7 @@ namespace MeetingAssistant.Core.Config;
 
 public sealed class AppSettings
 {
+    private string? _loadedSettingsPath;
     public string DataDirectory { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "MeetingAssistant");
@@ -46,6 +47,7 @@ public sealed class AppSettings
     public int AacBitrateBps { get; set; } = 64_000; // ~29 MB/hour
 
     public string PreferredLanguage { get; set; } = "tr";
+    public string ApplicationLanguage { get; set; } = "tr-TR";
     public string LocalUserDisplayName { get; set; } = "Ben";
     public bool EnableLiveTranslationByDefault { get; set; }
     public bool AutoGenerateReport { get; set; } = true;
@@ -60,18 +62,26 @@ public sealed class AppSettings
     public string DatabasePath => Path.Combine(DataDirectory, "meetings.db");
     public string RecordingsDirectory => Path.Combine(DataDirectory, "recordings");
     public string SecretsPath => Path.Combine(DataDirectory, "secrets.dpapi");
-    public string SettingsJsonPath => Path.Combine(DataDirectory, "settings.json");
+    public string SettingsJsonPath => _loadedSettingsPath ?? Path.Combine(DataDirectory, "settings.json");
 
     public static AppSettings LoadOrDefault()
+        => LoadOrDefault(new AppSettings().SettingsJsonPath);
+
+    /// <summary>Retains the discovery path so redirected data storage does not lose preferences on restart.</summary>
+    public static AppSettings LoadOrDefault(string settingsPath)
     {
         var defaults = new AppSettings();
         try
         {
+            defaults._loadedSettingsPath = Path.GetFullPath(settingsPath);
             if (File.Exists(defaults.SettingsJsonPath))
             {
                 var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(defaults.SettingsJsonPath));
                 if (loaded is not null)
+                {
+                    loaded._loadedSettingsPath = defaults._loadedSettingsPath;
                     return loaded;
+                }
             }
         }
         catch { }
@@ -80,7 +90,7 @@ public sealed class AppSettings
 
     public void Save()
     {
-        Directory.CreateDirectory(DataDirectory);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(SettingsJsonPath))!);
         File.WriteAllText(SettingsJsonPath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
     }
 }

@@ -43,7 +43,7 @@ public sealed class OpenAiGpt54MiniProvider : IReportProvider
     {
         var apiKey = _secretStore.Load().OpenAiApiKey;
         if (string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("OpenAI API anahtarı yapılandırılmamış (OPENAI_API_KEY veya Ayarlar).");
+            throw new InvalidOperationException(AppText.Get("Message058"));
 
         var systemPrompt = BuildSystemPrompt();
         var userPrompt = BuildTranscriptPayload(request);
@@ -82,16 +82,16 @@ public sealed class OpenAiGpt54MiniProvider : IReportProvider
         var choice = doc.RootElement.GetProperty("choices")[0];
         var message = choice.GetProperty("message");
         if (message.TryGetProperty("refusal", out var refusal) && refusal.ValueKind == JsonValueKind.String)
-            throw new InvalidOperationException("Rapor sağlayıcısı bu girdi için rapor üretmedi.");
+            throw new InvalidOperationException(AppText.Get("Message059"));
         if (choice.TryGetProperty("finish_reason", out var finishReason) && finishReason.GetString() != "stop")
-            throw new InvalidOperationException("Rapor sağlayıcısı yanıtı tamamlayamadı.");
+            throw new InvalidOperationException(AppText.Get("Message060"));
         var content = message.GetProperty("content").GetString();
 
         if (string.IsNullOrWhiteSpace(content))
-            throw new InvalidOperationException("GPT-5.4 mini returned an empty report payload.");
+            throw new InvalidOperationException(AppText.Get("Message061"));
 
         var parsed = JsonSerializer.Deserialize<BilingualMeetingReport>(content, JsonOptions)
-            ?? throw new InvalidOperationException("Failed to deserialize BilingualMeetingReport.");
+            ?? throw new InvalidOperationException(AppText.Get("Message062"));
 
         _logger.LogInformation("Generated bilingual report ({Type}) using {Model}", parsed.MeetingType, ModelName);
         return new ReportGenerationResult(parsed, content, ModelName);

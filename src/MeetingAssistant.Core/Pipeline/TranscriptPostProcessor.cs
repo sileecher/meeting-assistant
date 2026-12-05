@@ -147,10 +147,10 @@ public sealed class TranscriptPostProcessor
                     DisplayName = stream.IsSingleLocalUser
                         ? _settings.LocalUserDisplayName
                         : currentRawSpeaker == "unknown"
-                            ? "Konuşmacı belirsiz"
+                            ? AppText.Get("Message055", "tr-TR")
                             : stream.Channel == AudioChannelKind.RemoteLoopback
-                                ? $"Katılımcı {currentRawSpeaker}"
-                                : $"Konuşmacı {currentRawSpeaker}"
+                                ? AppText.FormatFor("tr-TR", "Message056", (currentRawSpeaker))
+                                : AppText.FormatFor("tr-TR", "Message057", (currentRawSpeaker))
                 };
                 speakersByKey[spkKey] = spk;
             }

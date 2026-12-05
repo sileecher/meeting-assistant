@@ -11,3 +11,32 @@ obj/
 *.wav
 *.m4a
 .nuget/
+
+# Local credentials and personal runtime configuration
+.env.*
+!.env.example
+secrets.dpapi
+settings.json
+appsettings.Local.json
+
+# Local meeting data and media (documentation fixtures remain intentional)
+recordings/
+transcripts/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.mp3
+*.mp4
+*.webm
+*.ogg
+*.opus
+*.flac
+
+# Temporary files and build/test outputs
+*.tmp
+*.temp
+*.log
+TestResults/
+artifacts/
+publish/

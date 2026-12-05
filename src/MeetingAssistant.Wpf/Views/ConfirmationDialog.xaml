@@ -1,0 +1,12 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="MeetingAssistant.Wpf.Views.ConfirmationDialog" Icon="/MeetingAssistant.Wpf;component/Assets/Branding/app.ico" Width="480" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner" Background="{StaticResource BgPrimary}" Foreground="{StaticResource TextPrimary}" FontFamily="{StaticResource AppFont}" FontSize="14">
+    <StackPanel Margin="24">
+        <Image Source="{StaticResource BrandLogo}" Width="32" Height="32" HorizontalAlignment="Left" Margin="0,0,0,16"/>
+        <ScrollViewer x:Name="MessageScroll" VerticalScrollBarVisibility="Auto" Margin="0,0,0,24">
+            <TextBlock x:Name="MessageText" TextWrapping="Wrap"/>
+        </ScrollViewer>
+        <WrapPanel HorizontalAlignment="Right">
+            <Button x:Name="CancelAction" Content="{DynamicResource UiIptal}" IsCancel="True"/>
+            <Button x:Name="ConfirmAction" Content="{DynamicResource ConfirmAction}" Style="{StaticResource PrimaryButton}" Click="ConfirmClick" IsDefault="True"/>
+        </WrapPanel>
+    </StackPanel>
+</Window>

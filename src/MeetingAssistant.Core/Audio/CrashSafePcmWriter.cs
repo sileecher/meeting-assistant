@@ -216,7 +216,7 @@ public sealed class CrashSafePcmWriter : IAsyncDisposable
     public static void WrapPcmToWav(string pcmPath, string metaPath, string outputWavPath)
     {
         var meta = JsonSerializer.Deserialize<PcmTrackMeta>(File.ReadAllText(metaPath))
-            ?? throw new InvalidDataException($"Invalid PCM metadata: {metaPath}");
+            ?? throw new InvalidDataException(AppText.Format("Message010", (metaPath)));
 
         var format = new WaveFormat(meta.SampleRate, meta.BitsPerSample, meta.Channels);
         using var input = File.OpenRead(pcmPath);

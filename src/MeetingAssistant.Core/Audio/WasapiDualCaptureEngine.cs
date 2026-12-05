@@ -102,7 +102,7 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
     private async Task StartCaptureAsync(CaptureStartOptions options, CancellationToken ct)
     {
         if (_isRunning)
-            throw new InvalidOperationException("Capture session is already running.");
+            throw new InvalidOperationException(AppText.Get("Message018"));
 
         _activeOptions = options;
         _sessionStartQpc = Stopwatch.GetTimestamp();
@@ -151,12 +151,12 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
         {
             WarningRaised?.Invoke(
                 this,
-                $"Process Loopback kullanılamıyor (Build {AppProcessEnumerator.CurrentOsBuild} / hedef uygulama yok); standart sistem sesi loopback moduna geçildi.");
+                AppText.Format("Message019", (AppProcessEnumerator.CurrentOsBuild)));
             remoteCapturer = new SystemLoopbackTrackCapturer();
         }
         else
         {
-            throw new InvalidOperationException("Process Loopback için hedef uygulama seçilmeli ve Windows 11 / Win10 Build 20348+ gereklidir.");
+            throw new InvalidOperationException(AppText.Get("Message020"));
         }
 
         var pcmPath = Path.Combine(sessionDir, "remote.pcm");
@@ -204,7 +204,7 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
 
         // Branch 1: Crash-safe non-blocking disk write off the WASAPI thread.
         if (writer is not null && !writer.TryEnqueue(chunk) && health?.FlagWriteBacklog() == true)
-            WarningRaised?.Invoke(this, $"{chunk.Channel} kayıt tamponu doldu. Kayıtta bir kesinti olabilir.");
+            WarningRaised?.Invoke(this, AppText.Format("Message021", AppText.Channel(chunk.Channel)));
 
         // Update health state
         if (health is not null)
@@ -220,7 +220,7 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
             return;
 
         _logger.LogWarning(ex, "Audio capture faulted on channel {Channel}", capturer.Channel);
-        WarningRaised?.Invoke(this, $"{capturer.Channel} yakalama kesildi ({ex.Message}); yeniden bağlanmayı deniyor...");
+        WarningRaised?.Invoke(this, AppText.Format("Message022", AppText.Channel(capturer.Channel), (ex.Message)));
 
         _ = Task.Run(() => TryRecoverChannelAsync(capturer.Channel));
     }
@@ -234,7 +234,7 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
             e.Reason.StartsWith("DeviceStateChanged", StringComparison.Ordinal))
         {
             _logger.LogInformation("Core Audio device event during capture: {Reason} ({Flow})", e.Reason, e.Flow);
-            WarningRaised?.Invoke(this, $"Ses aygıtı/profili değişti ({e.Reason}); mikrofon akışı yeni formata uyarlanıyor...");
+            WarningRaised?.Invoke(this, AppText.Format("Message023", (e.Reason)));
             var micChannel = _activeOptions?.Mode == CaptureMode.MicOnly ? AudioChannelKind.Single : AudioChannelKind.LocalMic;
             _ = Task.Run(() => TryRecoverChannelAsync(micChannel));
         }
@@ -272,7 +272,7 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
                 {
                     _watchedTargetPid = newPid.Value;
                     replacement = new ProcessLoopbackTrackCapturer(newPid.Value);
-                    WarningRaised?.Invoke(this, $"Hedef uygulama ({_activeOptions.TargetApp.ProcessName}) yeni PID {newPid.Value} ile yeniden bağlandı.");
+                    WarningRaised?.Invoke(this, AppText.Format("Message024", (_activeOptions.TargetApp.ProcessName), (newPid.Value)));
                 }
             }
             else if (channel is AudioChannelKind.LocalMic or AudioChannelKind.Single)
@@ -294,7 +294,7 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to recover capture channel {Channel}", channel);
-            WarningRaised?.Invoke(this, $"{channel} yeniden bağlanamadı: {ex.Message}");
+            WarningRaised?.Invoke(this, AppText.Format("Message025", AppText.Channel(channel), (ex.Message)));
         }
         finally
         {
@@ -332,8 +332,8 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
                         if (snap.IsSilentAlertActive)
                         {
                             alert = snap.Channel == AudioChannelKind.RemoteLoopback
-                                ? $"UYARI: Remote kanal {snap.SecondsSinceLastSignal:F0} sn'dir sessiz — doğru uygulama mı seçili?"
-                                : $"UYARI: Mikrofon kanalı {snap.SecondsSinceLastSignal:F0} sn'dir sessiz — mikrofon kapalı/mute olabilir.";
+                                ? AppText.Format("Message026", (snap.SecondsSinceLastSignal))
+                                : AppText.Format("Message027", (snap.SecondsSinceLastSignal));
                         }
                     }
                 }
@@ -356,7 +356,7 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
 
                     if (exited)
                     {
-                        WarningRaised?.Invoke(this, $"Hedef süreç ({_activeOptions.TargetApp.ProcessName}, PID {_watchedTargetPid}) kapandı; yeni PID aranıyor...");
+                        WarningRaised?.Invoke(this, AppText.Format("Message028", (_activeOptions.TargetApp.ProcessName), (_watchedTargetPid)));
                         _ = Task.Run(() => TryRecoverChannelAsync(AudioChannelKind.RemoteLoopback));
                     }
                 }
@@ -431,7 +431,7 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Audio writer failed for {Path}", w.PcmPath);
-                WarningRaised?.Invoke(this, "Bir ses kanalı diske tam yazılamadı. Elde kalan kayıt korunuyor.");
+                WarningRaised?.Invoke(this, AppText.Get("Message029"));
                 tracks.AddRange(CrashSafePcmWriter.RecoverTracks(Path.GetDirectoryName(w.PcmPath)!)
                     .Where(track => track.PcmPath == w.PcmPath));
             }

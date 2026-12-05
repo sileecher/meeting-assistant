@@ -112,7 +112,7 @@ public sealed class ProcessLoopbackTrackCapturer : IAudioTrackCapturer
         if (!AppProcessEnumerator.IsProcessLoopbackSupportedOnCurrentOs())
         {
             throw new PlatformNotSupportedException(
-                $"Process Loopback için Windows 10 Build {AppProcessEnumerator.MinimumProcessLoopbackBuild}+ / Windows 11 gerekir (mevcut build: {AppProcessEnumerator.CurrentOsBuild}).");
+                AppText.Format("Message008", (AppProcessEnumerator.MinimumProcessLoopbackBuild), (AppProcessEnumerator.CurrentOsBuild)));
         }
         _targetProcessId = (uint)targetProcessId;
     }
@@ -186,7 +186,7 @@ public sealed class ProcessLoopbackTrackCapturer : IAudioTrackCapturer
                 {
                     int hrNext = _captureClient.GetNextPacketSize(out uint packetFrames);
                     if (hrNext == ProcessLoopbackNative.AudclntEDeviceInvalidated)
-                        throw new COMException("Process loopback audio client invalidated.", hrNext);
+                        throw new COMException(AppText.Get("Message009"), hrNext);
                     if (hrNext < 0)
                         Marshal.ThrowExceptionForHR(hrNext);
                     if (packetFrames == 0)
