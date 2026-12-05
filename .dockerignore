@@ -4,6 +4,8 @@
 !src/
 !src/MeetingAssistant.Core/
 !src/MeetingAssistant.Core/GlobalUsings.cs
+!src/MeetingAssistant.Core/Analysis/
+!src/MeetingAssistant.Core/Analysis/*.cs
 !src/MeetingAssistant.Core/Models/
 !src/MeetingAssistant.Core/Models/*.cs
 !src/MeetingAssistant.Core/Localization/

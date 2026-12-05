@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\MeetingAssistant.Portable.Tests\AiOptimizationTests.cs" Link="AiOptimizationTests.cs" />
     <Compile Include="..\MeetingAssistant.Portable.Tests\PortableBehaviorTests.cs" Link="PortableBehaviorTests.cs" />
     <Compile Include="..\MeetingAssistant.Portable.Tests\AudioIntegrityTests.cs" Link="AudioIntegrityTests.cs" />
     <Compile Include="..\MeetingAssistant.Portable.Tests\TestIsolation.cs" Link="TestIsolation.cs" />
