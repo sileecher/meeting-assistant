@@ -420,7 +420,7 @@ public class PresentationIntegrationTests
         public OffscreenApplication()
         {
             foreach (var source in new[] { "Assets/Branding/Logo.xaml", "Resources/Colors.xaml", "Resources/Typography.xaml", "Resources/Buttons.xaml", "Resources/Inputs.xaml", "Resources/Cards.xaml", "Resources/Tables.xaml", "Resources/Navigation.xaml", "Resources/States.xaml" })
-                Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/MeetingAssistant.Wpf;component/" + source, UriKind.Relative) });
+                Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/MeetingAssistant;component/" + source, UriKind.Relative) });
             Resources["Ui"] = new UiValueConverter();
         }
         // Application schedules Startup even when Dispatcher.Run is used without App.Run.

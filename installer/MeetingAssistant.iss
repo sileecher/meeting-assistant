@@ -1,11 +1,13 @@
-; Meeting Assistant — Windows x64 Installer (Inno Setup 6)
-; Per-user x64 installation preserving user data (%LOCALAPPDATA%\MeetingAssistant) on upgrade/uninstall.
+; Meeting Assistant — Zero-Manual-Runtime Windows x64 Installer (Inno Setup 6)
+; Bundles self-contained .NET 10 Desktop Runtime (win-x64) + official Microsoft VC++ 2015-2022 Redistributable (x64).
+; Preserves user data (%LOCALAPPDATA%\MeetingAssistant) on upgrade and uninstall.
 
 #define AppName "Meeting Assistant"
 #define AppVersion "1.0.0"
 #define AppPublisher "Meeting Assistant"
-#define AppExeName "MeetingAssistant.Wpf.exe"
-#define PublishDir "..\artifacts\sprint-6e\publish"
+#define AppExeName "MeetingAssistant.exe"
+#define PublishDir "..\artifacts\release-v1.0.0-sc\publish"
+#define VcRedistPath "..\.tmp\redist\vc_redist.x64.exe"
 
 [Setup]
 AppId={{8C9C3E52-6F1C-4F55-B6D1-2F9B0A4C8E71}
@@ -20,7 +22,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.19041
 PrivilegesRequired=lowest
-OutputDir=..\artifacts\sprint-6e
+OutputDir=..\artifacts\release-v1.0.0-sc
 OutputBaseFilename=MeetingAssistant-Setup-{#AppVersion}-win-x64
 SetupIconFile=..\src\MeetingAssistant.Wpf\Assets\Branding\app.ico
 UninstallDisplayIcon={app}\{#AppExeName}
@@ -35,10 +37,10 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
-turkish.MissingVcRedist=Visual C++ 2015-2022 Yeniden Dağıtılabilir (x64) sistemde tespit edilemedi. Yerel transkripsiyon için kurulması gerekir. Yine de devam edilsin mi?
-english.MissingVcRedist=Visual C++ 2015-2022 Redistributable (x64) was not detected. It is required for local transcription. Continue anyway?
-turkish.MissingDotNet10=.NET 10 Desktop Runtime (x64) sistemde tespit edilemedi. Uygulamayı çalıştırmak için .NET 10 Desktop Runtime (x64) gereklidir. Yine de devam edilsin mi?
-english.MissingDotNet10=.NET 10 Desktop Runtime (x64) was not detected on this system. It is required to run Meeting Assistant. Continue anyway?
+turkish.InstallingVcRedist=Visual C++ 2015-2022 Yeniden Dağıtılabilir (x64) kuruluyor...
+english.InstallingVcRedist=Installing Visual C++ 2015-2022 Redistributable (x64)...
+turkish.VcRedistFailed=Visual C++ 2015-2022 Yeniden Dağıtılabilir (x64) kurulumu tamamlanamadı (hata kodu: %1). Yerel transkripsiyon için bu bileşen gereklidir.
+english.VcRedistFailed=Visual C++ 2015-2022 Redistributable (x64) installation failed (exit code: %1). It is required for local transcription.
 turkish.Win10Note=Not: Windows 10 (Derleme < 20348) sistemlerinde uygulama bazlı ses yakalama desteklenmez; mikrofon kaydı ve dosya içe aktarma tam olarak desteklenir.
 english.Win10Note=Note: On Windows 10 (Build < 20348), per-application loopback capture is unavailable; microphone capture and audio file import are fully supported.
 
@@ -47,6 +49,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: ".env,*.db,*.db-wal,*.db-shm,*.dpapi"
+Source: "{#VcRedistPath}"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NeedsVcRedistX64
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"
@@ -57,54 +60,69 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename:
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+var
+  VcRedistNeedsReboot: Boolean;
+
 function HasVcRedistX64(): Boolean;
 var
   Installed: Cardinal;
-begin
-  Result := RegQueryDWordValue(HKLM, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1);
-  if not Result then
-    Result := RegQueryDWordValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1);
-end;
-
-function HasDotNet10DesktopX64(): Boolean;
-var
-  Names: TArrayOfString;
-  I: Integer;
+  Major, Minor: Cardinal;
 begin
   Result := False;
-  if RegGetValueNames(HKLM, 'SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App', Names) then
+  if RegQueryDWordValue(HKLM, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1) then
   begin
-    for I := 0 to GetArrayLength(Names) - 1 do
+    if RegQueryDWordValue(HKLM, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Major', Major) and
+       RegQueryDWordValue(HKLM, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Minor', Minor) then
+      Result := (Major > 14) or ((Major = 14) and (Minor >= 30))
+    else
+      Result := True;
+  end;
+  if (not Result) and RegQueryDWordValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1) then
+    Result := True;
+end;
+
+function NeedsVcRedistX64(): Boolean;
+begin
+  Result := not HasVcRedistX64();
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ErrorCode: Integer;
+  Params: String;
+  VcExe: String;
+begin
+  if (CurStep = ssPostInstall) and NeedsVcRedistX64() then
+  begin
+    VcExe := ExpandConstant('{tmp}\vc_redist.x64.exe');
+    if FileExists(VcExe) then
     begin
-      if Pos('10.', Names[I]) = 1 then
+      WizardForm.StatusLabel.Caption := CustomMessage('InstallingVcRedist');
+      if WizardSilent then
+        Params := '/install /quiet /norestart'
+      else
+        Params := '/install /passive /norestart';
+
+      // ShellExec with 'runas' requests UAC elevation only when VC++ Redistributable is missing.
+      if not ShellExec('runas', VcExe, Params, '', SW_SHOWNORMAL, ewWaitUntilTerminated, ErrorCode) then
       begin
-        Result := True;
-        Exit;
+        if not WizardSilent then
+          MsgBox(FmtMessage(CustomMessage('VcRedistFailed'), [IntToStr(ErrorCode)]), mbError, MB_OK);
+      end
+      else if ErrorCode = 3010 then
+      begin
+        VcRedistNeedsReboot := True;
+      end
+      else if (ErrorCode <> 0) and (ErrorCode <> 1638) then
+      begin
+        if not WizardSilent then
+          MsgBox(FmtMessage(CustomMessage('VcRedistFailed'), [IntToStr(ErrorCode)]), mbError, MB_OK);
       end;
     end;
   end;
 end;
 
-function InitializeSetup(): Boolean;
+function NeedRestart(): Boolean;
 begin
-  Result := True;
-  if not WizardSilent then
-  begin
-    if not HasVcRedistX64() then
-    begin
-      if MsgBox(CustomMessage('MissingVcRedist'), mbConfirmation, MB_YESNO) = IDNO then
-      begin
-        Result := False;
-        Exit;
-      end;
-    end;
-    if not HasDotNet10DesktopX64() then
-    begin
-      if MsgBox(CustomMessage('MissingDotNet10'), mbConfirmation, MB_YESNO) = IDNO then
-      begin
-        Result := False;
-        Exit;
-      end;
-    end;
-  end;
+  Result := VcRedistNeedsReboot;
 end;

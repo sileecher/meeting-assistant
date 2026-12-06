@@ -1,15 +1,15 @@
 # Meeting Assistant v1.0.0 — Release Notes & Demonstration Checklist
 
-## Release Artifact
+## Release Artifact (Zero-Manual-Runtime Self-Contained Distribution)
 - **Installer:** `MeetingAssistant-Setup-1.0.0-win-x64.exe`
-- **Size:** `8.85 MB` (`9,280,697` bytes)
-- **SHA-256:** `4341133a811db43a024be8dcf4e318861522026ad2a29d7b538dbad1817ffddc`
-- **Publish Footprint:** `28.41 MB` (`38` files, `win-x64` only, `0` non-`win-x64` native payloads)
+- **Size:** `72.86 MB` (`76,394,146` bytes)
+- **SHA-256:** `c5efdb0c32a83831b64fb4046e88079d79425443429e88231d08658452fdc743`
+- **Bundled Runtimes:** Self-contained `.NET 10 Desktop Runtime (win-x64)` + official Microsoft-signed `vc_redist.x64.exe` (`14.44.35211.0`, auto-installed only when missing)
+- **Installed Executable:** `MeetingAssistant.exe` (`170,496` bytes, SHA-256 `12351fb5a4d3d7785c2add1e1dfe712a1b142c7088787f6c9688ad5d29a1f672`)
 
 ## System Requirements
 - Windows 10 (`x64`, Build 19041+) or Windows 11 (`x64`) — *per-application process loopback requires Windows 11 or Windows 10 Build 20348+*
-- .NET 10 Desktop Runtime (`x64`)
-- Visual C++ 2015–2022 Redistributable (`x64`)
+- No manual `.NET` or `Visual C++` runtime downloads required.
 
 ## Verified Highlights
 - `200 / 200` native Windows tests + `120 / 120` locked portable tests passing (`0` failed, `0` NuGet vulnerabilities).
