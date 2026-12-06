@@ -24,6 +24,25 @@ public sealed class AudioPlaybackService : IDisposable
     public bool IsPlaying { get { lock (_lock) return _output?.PlaybackState == PlaybackState.Playing; } }
     public long TotalDurationMs { get { lock (_lock) return _reader is null ? 0 : (long)_reader.TotalTime.TotalMilliseconds; } }
     public long CurrentPositionMs { get { lock (_lock) return _reader is null ? 0 : (long)_reader.CurrentTime.TotalMilliseconds; } }
+    private float _volume = 1.0f;
+    public float Volume
+    {
+        get { lock (_lock) return _volume; }
+        set
+        {
+            float clamped = Math.Clamp(value, 0f, 1f);
+            IWavePlayer? output;
+            lock (_lock)
+            {
+                _volume = clamped;
+                output = _output;
+            }
+            if (output is not null)
+            {
+                try { output.Volume = clamped; } catch { }
+            }
+        }
+    }
 
     public event EventHandler<PlaybackPositionEvent>? PositionUpdated;
 
@@ -34,13 +53,20 @@ public sealed class AudioPlaybackService : IDisposable
 
     public void Load(string audioPath)
     {
+        (IWavePlayer? Output, WaveStream? Reader, FileStream? RawStream) previous;
         lock (_lock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (string.Equals(_loadedPath, audioPath, StringComparison.OrdinalIgnoreCase) && _reader is not null)
                 return;
 
-            StopAndUnloadInternal();
+            previous = DetachResourcesLocked();
+        }
+        DisposeDetached(previous);
+
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
 
             if (!File.Exists(audioPath))
                 throw new FileNotFoundException(AppText.Get("Message007"), audioPath);
@@ -74,6 +100,7 @@ public sealed class AudioPlaybackService : IDisposable
 
                 _output = _outputFactory();
                 _output.Init(_reader);
+                try { _output.Volume = _volume; } catch { }
                 _output.PlaybackStopped += OnPlaybackStopped;
                 _loadedPath = audioPath;
             }
@@ -151,13 +178,20 @@ public sealed class AudioPlaybackService : IDisposable
 
     public void Stop()
     {
+        IWavePlayer? output;
         lock (_lock)
         {
             _stopAtMs = null;
-            _output?.Stop();
+            output = _output;
+            StopPositionPollingLocked();
+        }
+        // Release _lock BEFORE calling output.Stop(): WasapiOut.Stop() joins its playback thread,
+        // which invokes OnPlaybackStopped (acquiring _lock). Calling Stop() under _lock deadlocks.
+        try { output?.Stop(); } catch { }
+        lock (_lock)
+        {
             if (_reader is not null)
                 _reader.CurrentTime = TimeSpan.Zero;
-            StopPositionPollingLocked();
         }
         PositionUpdated?.Invoke(this, new PlaybackPositionEvent(0, TotalDurationMs, false));
     }
@@ -222,31 +256,48 @@ public sealed class AudioPlaybackService : IDisposable
         PositionUpdated?.Invoke(this, new PlaybackPositionEvent(CurrentPositionMs, TotalDurationMs, false));
     }
 
-    private void StopAndUnloadInternal()
+    private (IWavePlayer? Output, WaveStream? Reader, FileStream? RawStream) DetachResourcesLocked()
     {
         StopPositionPollingLocked();
-        if (_output is not null)
-        {
-            _output.PlaybackStopped -= OnPlaybackStopped;
-            try { _output.Stop(); } catch { }
-            _output.Dispose();
-            _output = null;
-        }
-        _reader?.Dispose();
+        var output = _output;
+        var reader = _reader;
+        var raw = _rawPcmStream;
+        _output = null;
         _reader = null;
-        _rawPcmStream?.Dispose();
         _rawPcmStream = null;
         _loadedPath = null;
         _stopAtMs = null;
+        return (output, reader, raw);
+    }
+
+    private void DisposeDetached((IWavePlayer? Output, WaveStream? Reader, FileStream? RawStream) detached)
+    {
+        if (detached.Output is not null)
+        {
+            detached.Output.PlaybackStopped -= OnPlaybackStopped;
+            try { detached.Output.Stop(); } catch { }
+            try { detached.Output.Dispose(); } catch { }
+        }
+        detached.Reader?.Dispose();
+        detached.RawStream?.Dispose();
+    }
+
+    private void StopAndUnloadInternal()
+    {
+        var detached = DetachResourcesLocked();
+        DisposeDetached(detached);
     }
 
     public void Dispose()
     {
+        (IWavePlayer? Output, WaveStream? Reader, FileStream? RawStream) detached;
         lock (_lock)
         {
             if (_disposed) return;
             _disposed = true;
-            StopAndUnloadInternal();
+            detached = DetachResourcesLocked();
         }
+        // Dispose detached audio resources outside _lock so WasapiOut.Stop() cannot deadlock with OnPlaybackStopped.
+        DisposeDetached(detached);
     }
 }

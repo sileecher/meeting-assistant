@@ -81,7 +81,15 @@ flowchart LR
 - [.NET 10 SDK / Desktop Runtime](https://dotnet.microsoft.com/) (`x64`)
 - Visual C++ 2015–2022 Redistributable (`x64`)
 
-## Build, Test & Publish
+## Windows Installer & Build
+
+### End-User Installer (`win-x64`)
+- Run `MeetingAssistant-Setup-1.0.0-win-x64.exe` (Turkish & English Inno Setup 6 installer).
+- Per-user `x64` installation (`PrivilegesRequired=lowest`), Start Menu + optional Desktop shortcut, prerequisite checks for `.NET 10 Desktop Runtime (x64)` and `Visual C++ 2015–2022 Redistributable (x64)`.
+- Upgrades and uninstallation preserve user data under `%LOCALAPPDATA%\MeetingAssistant` (`meetings.db`, recordings, models, DPAPI secrets).
+- *Note:* The installer is currently unsigned; Windows SmartScreen may prompt before first launch.
+
+### Build from Source
 
 ```powershell
 # Restore and run portable tests (locked mode, cross-platform net10.0)
@@ -92,7 +100,10 @@ dotnet test src/MeetingAssistant.Portable.Tests/MeetingAssistant.Portable.Tests.
 dotnet test src/MeetingAssistant.Tests/MeetingAssistant.Tests.csproj -c Release
 
 # Publish Windows x64 Release (non-win-x64 native payloads automatically excluded)
-dotnet publish src/MeetingAssistant.Wpf/MeetingAssistant.Wpf.csproj -c Release -r win-x64 --self-contained false -o artifacts/publish
+dotnet publish src/MeetingAssistant.Wpf/MeetingAssistant.Wpf.csproj -c Release -r win-x64 --self-contained false -o artifacts/sprint-6e/publish
+
+# Build Inno Setup installer
+iscc installer/MeetingAssistant.iss
 ```
 
 ## Local Model & API Key Setup
@@ -130,16 +141,20 @@ docs/                              # Architecture, Requirements, Traceability & 
 
 ## Verification Results
 
-- **Windows Test Suite (`MeetingAssistant.Tests`, Release):** **195 / 195 passed**
-- **Portable Test Suite (`MeetingAssistant.Portable.Tests`, Release, `--locked-mode`):** **111 / 111 passed**
-- **Release `win-x64` Publish Size:** **28.38 MB** (`38` files, `0` non-`win-x64` native payloads)
+- **Windows Test Suite (`MeetingAssistant.Tests`, Release):** **200 / 200 passed**
+- **Portable Test Suite (`MeetingAssistant.Portable.Tests`, Release, `--locked-mode`):** **120 / 120 passed**
+- **Mixed-Language Auto-Detection (`TR→EN`, `EN→TR`, `TR→EN→TR`):** **`WER = 0.000`** on both `Whisper Base` and `Whisper Small`
+- **30-Min & 60-Min CPU Endurance (`Whisper Base` + `Sherpa-ONNX` + SQLite + Export):** 30m `RTF = 0.448x` STT / `0.160x` diarization; 60m `RTF = 0.334x` STT / `0.091x` diarization (`100%` monotonic timestamps)
+- **Live OpenAI `gpt-6-luna` Acceptance (`reasoning_effort = "none"`):** Verified (`\$0.00145805` USD across 2 live attempts + `0` API calls on cross-restart cache hit)
+- **Release `win-x64` Publish Size:** **28.41 MB** (`38` files, `0` non-`win-x64` native payloads, `.env` excluded)
 - **NuGet Vulnerability Audit (`--vulnerable --include-transitive`):** **0 vulnerable packages**
-- **Localization Parity:** **397 / 397** matching `tr-TR` / `en-US` keys
+- **Localization Parity:** **399 / 399** matching `tr-TR` / `en-US` keys
 
 ## Known Limitations
 
-- Live OpenAI API end-to-end acceptance and model cost comparison (`gpt-5.4-mini` vs. low-cost alternatives) are pending until `secrets.dpapi` is saved on the test machine.
-- Live hardware audio recording (mic/loopback/dual-channel) and 30–60 minute endurance soak testing are pending manual acceptance.
+- Per-application process loopback requires **Windows 11 or Windows 10 Build 20348+**; on earlier Windows 10 builds, microphone capture and audio file import are used instead (never silently falls back to system-wide capture).
+- The Windows installer is currently unsigned (SmartScreen warning expected until code-signed).
+- Physical human-spoken microphone acceptance and clean-machine deployment validation remain manual release checks.
 
 ## Documentation & Sprint Reports
 

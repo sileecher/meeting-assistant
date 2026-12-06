@@ -122,7 +122,10 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _osCapabilityBadge = string.Empty;
     [ObservableProperty] private string _apiKeysBadge = string.Empty;
     [ObservableProperty] private AppTargetInfo? _selectedApp;
-    [ObservableProperty] private CaptureMode _selectedCaptureMode = CaptureMode.DualLoopbackAndMic;
+    public bool IsProcessLoopbackSupported => WasapiDualCaptureEngine.IsProcessLoopbackSupported;
+    [ObservableProperty] private CaptureMode _selectedCaptureMode = WasapiDualCaptureEngine.IsProcessLoopbackSupported
+        ? CaptureMode.DualLoopbackAndMic
+        : CaptureMode.MicOnly;
     [ObservableProperty] private string _meetingTitle = AppText.Format("Message074", (DateTime.Now));
     [ObservableProperty] private string _glossaryTermsText = string.Empty;
     [ObservableProperty] private bool _localMultiSpeaker;

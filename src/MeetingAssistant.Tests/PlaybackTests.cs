@@ -78,6 +78,49 @@ public sealed class PlaybackTests : IDisposable
         using var exclusive = File.Open(valid,FileMode.Open,FileAccess.ReadWrite,FileShare.None);
     }
 
+    [Fact]
+    public async Task StopAndDispose_DoNotDeadlockWhenOutputJoinsPlaybackThreadFiringPlaybackStopped()
+    {
+        var wav = Wave();
+        using var playback = new AudioPlaybackService(() => new ThreadedOutput());
+        playback.Load(wav);
+        playback.Volume = 0.25f;
+        Assert.Equal(0.25f, playback.Volume);
+        playback.Play();
+
+        var stopTask = Task.Run(() =>
+        {
+            playback.Stop();
+            playback.Dispose();
+        });
+        var completed = await Task.WhenAny(stopTask, Task.Delay(TimeSpan.FromSeconds(3)));
+        Assert.Same(stopTask, completed);
+        await stopTask;
+    }
+
+    private sealed class ThreadedOutput : IWavePlayer
+    {
+        private IWaveProvider? _source;
+        public PlaybackState PlaybackState { get; private set; }
+        public float Volume { get; set; } = 1.0f;
+        public WaveFormat OutputWaveFormat => _source!.WaveFormat;
+        public event EventHandler<StoppedEventArgs>? PlaybackStopped;
+        public void Init(IWaveProvider waveProvider) => _source = waveProvider;
+        public void Play() => PlaybackState = PlaybackState.Playing;
+        public void Pause() => PlaybackState = PlaybackState.Paused;
+        public void Stop()
+        {
+            if (PlaybackState == PlaybackState.Stopped) return;
+            PlaybackState = PlaybackState.Stopped;
+            // Simulate WasapiOut.Stop() joining its background thread which fires PlaybackStopped
+            var t = new Thread(() => PlaybackStopped?.Invoke(this, new StoppedEventArgs()));
+            t.Start();
+            if (!t.Join(TimeSpan.FromSeconds(2)))
+                throw new TimeoutException("Deadlock detected in AudioPlaybackService.Stop()");
+        }
+        public void Dispose() => Stop();
+    }
+
     private sealed class Output : IWavePlayer
     {
         public bool FailInit, Disposed;

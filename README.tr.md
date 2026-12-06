@@ -70,7 +70,14 @@ flowchart LR
 - .NET 10 SDK / Desktop Runtime (`x64`)
 - Visual C++ 2015–2022 Redistributable (`x64`)
 
-## Derleme, Test ve Yayınlama
+## Windows Kurulumu ve Derleme
+
+### Son Kullanıcı Kurulum Paketi (`win-x64`)
+- `MeetingAssistant-Setup-1.0.0-win-x64.exe` (Türkçe ve İngilizce Inno Setup 6 kurulum sihirbazı) dosyasını çalıştırın.
+- Kullanıcı bazlı `x64` kurulum, Başlat Menüsü + isteğe bağlı Masaüstü kısayolu, `.NET 10 Desktop Runtime (x64)` ve `Visual C++ 2015–2022 Redistributable (x64)` önkoşul denetimi içerir.
+- Güncelleme ve kaldırma sırasında `%LOCALAPPDATA%\MeetingAssistant` altındaki kullanıcı verileri korunur.
+
+### Kaynaktan Derleme
 
 ```powershell
 # Taşınabilir testler (kilitli mod, net10.0)
@@ -81,7 +88,10 @@ dotnet test src/MeetingAssistant.Portable.Tests/MeetingAssistant.Portable.Tests.
 dotnet test src/MeetingAssistant.Tests/MeetingAssistant.Tests.csproj -c Release
 
 # Windows x64 Release yayınlama (win-x64 dışı yerel kütüphaneler otomatik hariç tutulur)
-dotnet publish src/MeetingAssistant.Wpf/MeetingAssistant.Wpf.csproj -c Release -r win-x64 --self-contained false -o artifacts/publish
+dotnet publish src/MeetingAssistant.Wpf/MeetingAssistant.Wpf.csproj -c Release -r win-x64 --self-contained false -o artifacts/sprint-6e/publish
+
+# Inno Setup kurulum paketini derleme
+iscc installer/MeetingAssistant.iss
 ```
 
 ## Yerel Modeller ve OpenAI API Anahtarı
@@ -92,16 +102,20 @@ dotnet publish src/MeetingAssistant.Wpf/MeetingAssistant.Wpf.csproj -c Release -
 
 ## Doğrulama Sonuçları
 
-- **Windows Test Paketi (`MeetingAssistant.Tests`, Release):** **195 / 195 başarılı**
-- **Taşınabilir Test Paketi (`MeetingAssistant.Portable.Tests`, Release, `--locked-mode`):** **111 / 111 başarılı**
-- **Release `win-x64` Yayın Boyutu:** **28.38 MB** (`38` dosya, `0` adet `win-x64` dışı yerel dosya)
+- **Windows Test Paketi (`MeetingAssistant.Tests`, Release):** **200 / 200 başarılı**
+- **Taşınabilir Test Paketi (`MeetingAssistant.Portable.Tests`, Release, `--locked-mode`):** **120 / 120 başarılı**
+- **Karışık Dilli Otomatik Algılama (`TR→EN`, `EN→TR`, `TR→EN→TR`):** Hem `Whisper Base` hem `Whisper Small` için **`WER = 0.000`**
+- **30 dk ve 60 dk CPU Dayanıklılık Testi:** 30 dk `RTF = 0.448x` STT / `0.160x` ayrım; 60 dk `RTF = 0.334x` STT / `0.091x` ayrım
+- **Canlı OpenAI `gpt-6-luna` Kabul Testi (`reasoning_effort = "none"`):** Doğrulandı (`\$0.00145805` USD, yeniden başlatma sonrası önbellek isabetinde `0` ek API çağrısı)
+- **Release `win-x64` Yayın Boyutu:** **28.41 MB** (`38` dosya, `0` adet `win-x64` dışı yerel dosya, `.env` hariç)
 - **NuGet Güvenlik Açığı Denetimi (`--vulnerable --include-transitive`):** **0 güvenlik açığı**
-- **Dil Anahtarı Eşliği:** **397 / 397** eşleşen `tr-TR` / `en-US` anahtarı
+- **Dil Anahtarı Eşliği:** **399 / 399** eşleşen `tr-TR` / `en-US` anahtarı
 
 ## Bilinen Kısıtlar
 
-- Canlı OpenAI API uçtan uca kabul testi (`gpt-6-luna`, `reasoning_effort = "none"`), test makinesinde `secrets.dpapi` oluşturulduktan sonra çalıştırılacaktır.
-- Canlı donanım ses kaydı ve 30–60 dakikalık uzun toplantı dayanıklılık testi manuel kabul aşamasındadır.
+- Uygulama bazlı ses yakalama **Windows 11 veya Windows 10 Derleme 20348+** gerektirir; daha eski Windows 10 sürümlerinde mikrofon kaydı ve ses dosyası içe aktarma kullanılır.
+- Kurulum paketi şu anda kod imzasızdır (Windows SmartScreen uyarısı verebilir).
+- Fiziksel konuşmalı mikrofon testi ve temiz makine kurulum doğrulaması manuel kabul adımlarıdır.
 
 ## Raporlar ve Belgeler
 
