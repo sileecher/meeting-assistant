@@ -61,6 +61,9 @@ public sealed class AppSettings
     public string LocalModelId { get; set; } = "small";
     public string LocalRuntime { get; set; } = "auto";
     public int LocalThreads { get; set; } = 2;
+    public bool EnableAutomaticDiarization { get; set; } = true;
+    public int DiarizationExpectedSpeakers { get; set; } = 0;
+    public float DiarizationClusterThreshold { get; set; } = 0.50f;
     public string ModelsDirectory => Path.Combine(DataDirectory, "models");
 
     public string DatabasePath => Path.Combine(DataDirectory, "meetings.db");

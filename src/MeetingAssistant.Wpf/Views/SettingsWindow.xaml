@@ -41,7 +41,15 @@
                             <ComboBoxItem Content="{DynamicResource Local.Auto}"/>
                             <ComboBoxItem Content="{DynamicResource Local.Cpu}"/>
                         </ComboBox>
-                        <TextBlock Text="{DynamicResource Local.ManualSpeakers}" TextWrapping="Wrap"/>
+                        <CheckBox x:Name="AutoDiarizationCheck" Content="{DynamicResource Local.AutoDiarization}" Margin="0,8,0,4"/>
+                        <TextBlock x:Name="DiarizationStatus" Style="{StaticResource SecondaryText}" TextWrapping="Wrap"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="DiarizationDownloadButton" Content="{DynamicResource Local.DiarizationDownload}" Click="OnDownloadDiarizationModels"/>
+                            <Button Content="{DynamicResource UiIptal}" Click="OnCancelDiarizationDownload"/>
+                            <Button Content="{DynamicResource Local.DiarizationDelete}" Click="OnDeleteDiarizationModels"/>
+                        </StackPanel>
+                        <ProgressBar x:Name="DiarizationProgress" Minimum="0" Maximum="100" Height="8"/>
+                        <TextBlock Text="{DynamicResource Local.ManualSpeakers}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                         <TextBlock Text="{DynamicResource Local.Language}"/>
                         <ComboBox x:Name="PrefLangCombo" AutomationProperties.Name="{DynamicResource Local.Language}">
                             <ComboBoxItem Content="{DynamicResource Local.Auto}"/>

@@ -1,8 +1,17 @@
 <Project>
-  <!-- Native desktop release is x64; do not publish unused x86/ARM runtime payloads. -->
+  <!-- Native desktop release is Windows x64; exclude unused cross-platform and non-x64 native runtime payloads. -->
   <Target Name="LimitWhisperNativePayload" BeforeTargets="AssignTargetPaths" Condition="'$(MSBuildProjectName)' == 'MeetingAssistant.Core'">
     <ItemGroup>
       <None Remove="$(NuGetPackageRoot)whisper.net.runtime/1.9.1/build/win-x86/**/*;$(NuGetPackageRoot)whisper.net.runtime/1.9.1/build/win-arm64/**/*" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="LimitWindowsNativeRuntimePayloads"
+          AfterTargets="ResolvePackageAssets"
+          Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <ItemGroup>
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)"
+                                    Condition="'%(RuntimeTargetsCopyLocalItems.RuntimeIdentifier)' != '' and '%(RuntimeTargetsCopyLocalItems.RuntimeIdentifier)' != 'win-x64'" />
     </ItemGroup>
   </Target>
 </Project>

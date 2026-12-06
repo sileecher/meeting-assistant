@@ -33,6 +33,7 @@ public static class ServiceCollectionExtensions
         // AI Provider adapters
         services.AddSingleton<LocalModelManager>();
         services.AddSingleton<IAsyncSttProvider, WhisperLocalProvider>();
+        services.AddSingleton<ISpeakerDiarizer, SherpaOnnxDiarizer>();
         services.AddSingleton<IReportProvider, OpenAiGpt54MiniProvider>();
 
         // Pipeline engines & exporter

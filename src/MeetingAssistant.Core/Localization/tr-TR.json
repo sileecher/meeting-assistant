@@ -376,5 +376,15 @@
   "Local.ReviewFirst": "Analiz istemeden önce yerelde transkripsiyon yapın ve transkripti inceleyin.",
   "Local.RuntimeUsed": "{0} ile yerelde transkripsiyon yapılıyor…",
   "Local.SpeakerName": "Elle atama için konuşmacı adı (1–120 karakter)",
-  "Local.AssignSpeaker": "Konuşmacı ata"
+  "Local.AssignSpeaker": "Konuşmacı ata",
+  "Local.AutoDiarization": "Otomatik yerel konuşmacı ayrımı (CPU, anonim etiketler)",
+  "Local.Diarizing": "Yerel konuşmacı ayrımı yapılıyor…",
+  "Local.DiarizationInstalled": "Konuşmacı ayrımı modelleri yüklü ({0} MB). Otomatik ayrım hazır.",
+  "Local.DiarizationNotInstalled": "Konuşmacı ayrımı modelleri yüklü değil (~{0} MB). Yüklü değilse konuşmacılar bilinmiyor olarak kalır.",
+  "Local.DiarizationDownload": "Ayrım modellerini indir",
+  "Local.DiarizationDelete": "Ayrım modellerini sil",
+  "Local.DiarizationDeleteConfirm": "Konuşmacı ayrımı modelleri silinsin mi? Sesler ve transkriptler korunur.",
+  "Local.DiarizationMissingModel": "Konuşmacı ayrımı modelleri yüklü değil. Konuşmacılar bilinmiyor olarak bırakıldı.",
+  "Local.DiarizationInvalidModel": "Konuşmacı ayrımı modeli geçersiz veya bozuk. Ayarlar’dan yeniden indirin.",
+  "Local.DiarizationFallbackMissingAudio": "Konuşmacı ayrımı için ses dosyası bulunamadı."
 }

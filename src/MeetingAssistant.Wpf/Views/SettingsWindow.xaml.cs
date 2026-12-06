@@ -13,6 +13,7 @@ public partial class SettingsWindow : Window
     private readonly ApiSecrets _existingSecrets;
     private readonly LocalModelManager _models;
     private CancellationTokenSource? _download;
+    private CancellationTokenSource? _diarizationDownload;
 
     public SettingsWindow(AppSettings settings, ISecretStore secretStore, AudioDeviceWatcher deviceWatcher, LocalModelManager models)
     {
@@ -51,6 +52,8 @@ public partial class SettingsWindow : Window
         LiveVadCheck.IsChecked = _settings.EnableLiveMicVadGate;
         HpfCheck.IsChecked = _settings.EnableOptionalHighPassFilter;
         AutoReportCheck.IsChecked = _settings.AutoGenerateReport;
+        AutoDiarizationCheck.IsChecked = _settings.EnableAutomaticDiarization;
+        RefreshDiarizationStatus();
         Presentation.LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
     }
 
@@ -62,11 +65,13 @@ public partial class SettingsWindow : Window
         MaxMinValueText.Text = AppText.Format("Message204", MaxMinSlider.Value);
         MicComboBox.Items.Refresh();
         RefreshModelStatus();
+        RefreshDiarizationStatus();
     }
 
     protected override void OnClosed(EventArgs e)
     {
         _download?.Cancel();
+        _diarizationDownload?.Cancel();
         Presentation.LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
         base.OnClosed(e);
     }
@@ -106,6 +111,7 @@ public partial class SettingsWindow : Window
         _settings.EnableLiveMicVadGate = LiveVadCheck.IsChecked == true;
         _settings.EnableOptionalHighPassFilter = HpfCheck.IsChecked == true;
         _settings.AutoGenerateReport = AutoReportCheck.IsChecked == true;
+        _settings.EnableAutomaticDiarization = AutoDiarizationCheck.IsChecked == true;
         _settings.Save();
 
         if (System.Windows.Interop.ComponentDispatcher.IsThreadModal)
@@ -149,5 +155,46 @@ public partial class SettingsWindow : Window
         if (!ConfirmationDialog.Confirm(AppText.Get("Local.DeleteConfirm"), AppText.Get("Local.Model"))) return;
         try { await _models.DeleteAsync(model, true); RefreshModelStatus(); }
         catch (Exception ex) { ModelStatus.Text = AppText.Format("Local.DownloadFailed", ex.Message); }
+    }
+
+    private void RefreshDiarizationStatus()
+    {
+        if (_models is null) return;
+        DiarizationStatus.Text = _models.AreDiarizationModelsInstalled
+            ? AppText.Format("Local.DiarizationInstalled", Math.Max(1, _models.DiarizationInstalledBytes / 1_000_000))
+            : AppText.Format("Local.DiarizationNotInstalled", Math.Max(1, _models.DiarizationTotalBytes / 1_000_000));
+    }
+
+    private async void OnDownloadDiarizationModels(object sender, RoutedEventArgs e)
+    {
+        if (_diarizationDownload is not null) return;
+        _diarizationDownload = new CancellationTokenSource();
+        DiarizationDownloadButton.IsEnabled = false;
+        try
+        {
+            DiarizationStatus.Text = AppText.Get("Local.Downloading");
+            await _models.DownloadDiarizationModelsAsync(new Progress<int>(p => DiarizationProgress.Value = p), _diarizationDownload.Token);
+            await _models.RequireDiarizationReadyAsync(_diarizationDownload.Token);
+            RefreshDiarizationStatus();
+            RefreshModelStatus();
+        }
+        catch (OperationCanceledException) { DiarizationStatus.Text = AppText.Get("Local.DownloadCancelled"); }
+        catch (Exception ex) { DiarizationStatus.Text = AppText.Format("Local.DownloadFailed", ex.Message); }
+        finally { _diarizationDownload.Dispose(); _diarizationDownload = null; DiarizationDownloadButton.IsEnabled = true; }
+    }
+
+    private void OnCancelDiarizationDownload(object sender, RoutedEventArgs e) => _diarizationDownload?.Cancel();
+
+    private async void OnDeleteDiarizationModels(object sender, RoutedEventArgs e)
+    {
+        if (_diarizationDownload is not null) return;
+        if (!ConfirmationDialog.Confirm(AppText.Get("Local.DiarizationDeleteConfirm"), AppText.Get("Local.AutoDiarization"))) return;
+        try
+        {
+            await _models.DeleteDiarizationModelsAsync(true);
+            RefreshDiarizationStatus();
+            RefreshModelStatus();
+        }
+        catch (Exception ex) { DiarizationStatus.Text = AppText.Format("Local.DownloadFailed", ex.Message); }
     }
 }
