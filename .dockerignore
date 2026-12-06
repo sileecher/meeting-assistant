@@ -34,3 +34,9 @@
 
 !src/MeetingAssistant.Core/Audio/
 !src/MeetingAssistant.Core/Audio/AudioIntegrity.cs
+
+# Model weights never enter the portable context
+**/models/
+**/*.bin
+**/*.onnx
+**/*.download

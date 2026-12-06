@@ -1,11 +1,6 @@
 # UI verification checklist
 
-> Current verification (Sprint 3, 5 December 2026): Sprint 2 and Sprint 4A are
-> integrated on `speakers` at starting commit `8c2237d`. Release build/publish pass;
-> 187 Windows and 98 portable tests pass with zero failures/skips. Catalogs have
-> 373 matching keys. Hardware/live-provider acceptance and actual Docker execution
-> remain open. Earlier milestone counts are historical. See the
-> [Sprint 3 implementation report](SPRINT_3_IMPLEMENTATION_REPORT.md).
+> Current verification (Sprint 3.1, 5 December 2026): Local-first migration on `speakers` above `73bc547`. Release build/publish pass; **192 Windows** and **99 portable** tests pass with zero failures/skips. Catalogs have **378** matching UTF-8 keys. Obsolete Soniox key, live-caption, floating-overlay, and hybrid-room controls are removed/collapsed; local model manager, device/language selectors, and manual per-segment speaker attribution controls are verified in offscreen STA tests. See [Sprint 3.1 implementation report](SPRINT_3_1_IMPLEMENTATION_REPORT.md).
 
 Evidence date: 5 December 2026. A checked automated item is not a claim of
 real-device or live-provider testing.
@@ -141,3 +136,17 @@ Actual foreground interaction remains pending a separately suitable test session
 
 Use the reproducible manual acceptance checklist in the Sprint 3 report; these
 unchecked operations were not performed on the user's active desktop.
+
+## Sprint 3.1 local-first UI and speaker attribution verification
+
+- [x] Obsolete `SonioxKeyBox`, `SonioxStatusLabel`, `UiSonioxV6`, live translation checkbox, floating caption button, active-page live-caption preview, and nonfunctional hybrid-room toggle removed or collapsed.
+- [x] `SettingsWindow` Transcription card exposes local Whisper model selector (`base`, `small`, `medium`), installation & storage MB status, explicit Download / Cancel / Delete buttons, download progress bar, processing device (`Automatic` / `CPU`), manual-speaker disclosure, and transcription language (`Automatic`, `Türkçe`, `English`).
+- [x] `SettingsWindow` AI Analysis card persists newly entered OpenAI key via CurrentUser DPAPI and preserves existing key when blank (verified in `PresentationIntegrationTests`).
+- [x] Meeting Detail header exposes **Transcribe locally / retry** (`TranscribeLocallyCommand`) alongside **Analysis / report**, and Processing card exposes **Cancel** (`CancelProcessingCommand`).
+- [x] Transcript tab places manual speaker input (`ManualSpeakerName`) and companion existing-speaker selector (`SelectedManualSpeaker`) in the header row while keeping `TranscriptList` directly inside star-sized `Grid.Row="1"` for full virtualization and scroll routing.
+- [x] Offscreen `PresentationIntegrationTests` verifies blank speaker-name warning, per-segment speaker assignment (`Selin`), preserved segment ID and spoken text, `IsReportStale == true`, retained saved report, and `0` external provider calls.
+- [x] All **378** `tr-TR` and `en-US` catalog keys, format placeholders, UTF-8 Turkish diacritics, and XAML/C# resource references verified with zero WPF data-binding errors.
+- [ ] Interactive desktop model download, progress bar, cancellation, and deletion confirmation walkthrough.
+- [ ] Interactive manual per-segment speaker attribution, speaker merge modal Cancel/Confirm, and restart review on physical monitor.
+- [ ] Physical WASAPI capture, audible playback/seek, OS-disconnected offline transcription walkthrough, authorized OpenAI report evaluation, keyboard/screen-reader/DPI audit, and clean-machine launch.
+*(Note: Historical Soniox live-caption/batch items in earlier sections above are retired/superseded by Sprint 3.1.)*

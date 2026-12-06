@@ -26,12 +26,25 @@
                 <TextBlock Text="{DynamicResource UiTranskripsiyon}" Style="{StaticResource SectionHeading}"/>
                 <Border Style="{StaticResource InformationCard}">
                     <StackPanel>
-                        <TextBlock Text="{DynamicResource UiSonioxV6}" Style="{StaticResource CardHeading}"/>
-                        <TextBlock x:Name="SonioxStatusLabel"/>
-                        <TextBlock Text="{DynamicResource UiApiAnahtar}"/>
-                        <PasswordBox x:Name="SonioxKeyBox" AutomationProperties.Name="{DynamicResource UiSonioxApiAnahtar}"/>
-                        <TextBlock Text="{DynamicResource UiCanlCeviriDili}"/>
-                        <ComboBox x:Name="PrefLangCombo" AutomationProperties.Name="{DynamicResource UiCanlCeviriDili}">
+                        <TextBlock Text="{DynamicResource Local.Privacy}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                        <TextBlock Text="{DynamicResource Local.Model}"/>
+                        <ComboBox x:Name="ModelCombo" DisplayMemberPath="Id" SelectionChanged="OnModelChanged" AutomationProperties.Name="{DynamicResource Local.Model}"/>
+                        <TextBlock x:Name="ModelStatus" TextWrapping="Wrap"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="DownloadButton" Content="{DynamicResource Local.Download}" Click="OnDownloadModel"/>
+                            <Button Content="{DynamicResource UiIptal}" Click="OnCancelDownload"/>
+                            <Button Content="{DynamicResource Local.Delete}" Click="OnDeleteModel"/>
+                        </StackPanel>
+                        <ProgressBar x:Name="ModelProgress" Minimum="0" Maximum="100" Height="8"/>
+                        <TextBlock Text="{DynamicResource Local.Device}"/>
+                        <ComboBox x:Name="RuntimeCombo" SelectedIndex="0" AutomationProperties.Name="{DynamicResource Local.Device}">
+                            <ComboBoxItem Content="{DynamicResource Local.Auto}"/>
+                            <ComboBoxItem Content="{DynamicResource Local.Cpu}"/>
+                        </ComboBox>
+                        <TextBlock Text="{DynamicResource Local.ManualSpeakers}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{DynamicResource Local.Language}"/>
+                        <ComboBox x:Name="PrefLangCombo" AutomationProperties.Name="{DynamicResource Local.Language}">
+                            <ComboBoxItem Content="{DynamicResource Local.Auto}"/>
                             <ComboBoxItem Content="{DynamicResource UiTurkce}"/>
                             <ComboBoxItem Content="{DynamicResource UiEnglish}"/>
                         </ComboBox>
@@ -60,7 +73,7 @@
                         <TextBlock Text="{DynamicResource UiKsaKonusmacyIncelemeyeIsaretlemeEsigi}"/>
                         <TextBlock x:Name="MinSpkValueText"/>
                         <Slider x:Name="MinSpkSlider" Minimum="5" Maximum="15" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="OnMinSpkSliderChanged" AutomationProperties.Name="{DynamicResource UiKonusmacIncelemeEsigi}"/>
-                        <CheckBox x:Name="LiveVadCheck" Content="{DynamicResource UiCanlAltyazdaMikrofonSessizliginiAtlaSileroVad}"/>
+                        <CheckBox Visibility="Collapsed" x:Name="LiveVadCheck" Content="{DynamicResource UiCanlAltyazdaMikrofonSessizliginiAtlaSileroVad}"/>
                         <CheckBox x:Name="HpfCheck" Content="{DynamicResource UiTranskripsiyonKopyasnda80HzAltndakiUgultuyuAzalt}"/>
                     </StackPanel>
                 </Expander>

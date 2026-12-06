@@ -15,7 +15,7 @@ public sealed class AiProviderTests
 {
     private sealed class Secrets : ISecretStore
     {
-        public ApiSecrets Load() => new(null, "synthetic-not-a-real-key");
+        public ApiSecrets Load() => new("synthetic-not-a-real-key");
         public void Save(ApiSecrets secrets) => throw new NotSupportedException();
     }
     private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler

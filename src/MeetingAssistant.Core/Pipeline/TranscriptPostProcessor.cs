@@ -213,7 +213,7 @@ public sealed class TranscriptPostProcessor
                 }
             }
 
-            // Soniox returns subwords and whitespace in the text itself.
+            // Preserve source whitespace and subwords.
             sb.Append(tok.Text);
             segEndMs = Math.Max(segEndMs, tok.EndMs);
 

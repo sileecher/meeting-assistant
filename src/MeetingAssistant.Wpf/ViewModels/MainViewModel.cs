@@ -80,11 +80,11 @@ public partial class MainViewModel : ObservableObject
 
     private readonly AppSettings _settings;
     private readonly ISecretStore _secretStore;
+    private readonly LocalModelManager _models;
     private readonly AppProcessEnumerator _processEnumerator;
     private readonly AudioDeviceWatcher _deviceWatcher;
     private readonly WasapiDualCaptureEngine _captureEngine;
     private readonly AudioPlaybackService _playbackService;
-    private readonly LiveSessionCoordinator _liveCoordinator;
     private readonly JobOrchestrator _jobOrchestrator;
     private readonly IMeetingRepository _repository;
     private readonly MediaFoundationEncoderService _encoder;
@@ -159,11 +159,11 @@ public partial class MainViewModel : ObservableObject
     public MainViewModel(
         AppSettings settings,
         ISecretStore secretStore,
+        LocalModelManager models,
         AppProcessEnumerator processEnumerator,
         AudioDeviceWatcher deviceWatcher,
         WasapiDualCaptureEngine captureEngine,
         AudioPlaybackService playbackService,
-        LiveSessionCoordinator liveCoordinator,
         JobOrchestrator jobOrchestrator,
         IMeetingRepository repository,
         MediaFoundationEncoderService encoder,
@@ -172,18 +172,18 @@ public partial class MainViewModel : ObservableObject
     {
         _settings = settings;
         _secretStore = secretStore;
+        _models = models;
         _processEnumerator = processEnumerator;
         _deviceWatcher = deviceWatcher;
         _captureEngine = captureEngine;
         _playbackService = playbackService;
-        _liveCoordinator = liveCoordinator;
         _jobOrchestrator = jobOrchestrator;
         _repository = repository;
         _encoder = encoder;
         _validator = validator;
         _exporter = exporter;
 
-        _liveTranslationEnabled = settings.EnableLiveTranslationByDefault;
+        _liveTranslationEnabled = false;
 
         bool supported = AppProcessEnumerator.IsProcessLoopbackSupportedOnCurrentOs();
         OsCapabilityBadge = supported
@@ -192,7 +192,6 @@ public partial class MainViewModel : ObservableObject
 
         RefreshApiKeysBadge();
 
-        _captureEngine.LiveAudioChunkAvailable += OnLiveAudioChunkAvailable;
         _captureEngine.HealthUpdated += OnCaptureHealthUpdated;
         _captureEngine.DurationLimitReached += (_, _) => Dispatch(() =>
         {
@@ -208,9 +207,6 @@ public partial class MainViewModel : ObservableObject
 
         _playbackService.PositionUpdated += OnPlaybackPositionUpdated;
 
-        _liveCoordinator.DraftUpdated += OnLiveDraftUpdated;
-        _liveCoordinator.FinalCommitted += OnLiveFinalCommitted;
-        _liveCoordinator.StatusMessage += (_, msg) => Dispatch(() => AddLog(msg));
 
         _jobOrchestrator.ProgressChanged += OnJobProgressChanged;
         InitializePresentation();
@@ -259,15 +255,14 @@ public partial class MainViewModel : ObservableObject
     private void RefreshApiKeysBadge()
     {
         var s = _secretStore.Load();
-        var soniox = string.IsNullOrWhiteSpace(s.SonioxApiKey) ? AppText.Get("Message083") : AppText.Get("Message084");
         var openai = string.IsNullOrWhiteSpace(s.OpenAiApiKey) ? AppText.Get("Message085") : AppText.Get("Message086");
-        ApiKeysBadge = AppText.Format("Message087", (soniox), (openai));
+        ApiKeysBadge = openai;
     }
 
     [RelayCommand]
     private void OpenSettings()
     {
-        var dlg = new SettingsWindow(_settings, _secretStore, _deviceWatcher)
+        var dlg = new SettingsWindow(_settings, _secretStore, _deviceWatcher, _models)
         {
             Owner = Application.Current?.MainWindow
         };
@@ -374,30 +369,6 @@ public partial class MainViewModel : ObservableObject
             RecordingDurationText = "00:00:00";
             IsRecording = true;
 
-            if (LiveTranslationEnabled)
-            {
-                var secrets = _secretStore.Load();
-                if (!string.IsNullOrWhiteSpace(secrets.SonioxApiKey))
-                {
-                    try
-                    {
-                        using var liveTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                        await _liveCoordinator.StartAsync(_activeRecordingMeeting, glossary, liveTimeout.Token);
-                        AddLog(AppText.Get("Message097"));
-                    }
-                    catch (Exception ex)
-                    {
-                        await _liveCoordinator.StopAsync();
-                        WarningBanner = AppText.Format("Message098", (ex.Message));
-                    }
-                }
-                else
-                {
-                    WarningBanner = AppText.Get("Message099");
-                    AddLog(AppText.Get("Message100"));
-                }
-            }
-
             IsRecording = true;
             StatusText = AppText.Format("Message101", (PresentationLabels.Capture(SelectedCaptureMode)));
             AddLog(AppText.Format("Message102", (_activeRecordingMeeting.Title), (SelectedCaptureMode)));
@@ -447,7 +418,7 @@ public partial class MainViewModel : ObservableObject
             if (_activeRecordingMeeting is not null)
             {
                 var secrets = _secretStore.Load();
-                bool transcribe = !string.IsNullOrWhiteSpace(secrets.SonioxApiKey);
+                bool transcribe = true;
                 if (sessionResult.MeetingId != _activeRecordingMeeting.Id)
                     throw new InvalidDataException(AppText.Get("Recording.InvalidAudio"));
                 _activeRecordingMeeting.DurationMs = sessionResult.DurationMs;
@@ -477,14 +448,6 @@ public partial class MainViewModel : ObservableObject
                     AddLog(validationError.Message);
                 }
                 await _repository.UpsertMeetingAsync(_activeRecordingMeeting);
-                try
-                {
-                    await _liveCoordinator.StopAsync();
-                }
-                catch (Exception ex)
-                {
-                    AddLog(AppText.Format("Message106", (ex.Message)));
-                }
                 IsRecording = false;
 
                 AddLog(AppText.Format("Message107", (TimeSpan.FromMilliseconds(sessionResult.DurationMs)), (sessionResult.Tracks.Count)));
@@ -510,8 +473,6 @@ public partial class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             IsRecording = _captureEngine.IsRunning;
-            try { await _liveCoordinator.StopAsync(); }
-            catch (Exception cleanupError) { AddLog(cleanupError.Message); }
             if (_activeRecordingMeeting is not null) CurrentPage = "Active";
             WarningBanner = AppText.Get("Recording.StopFailed");
             StatusText = WarningBanner;
@@ -559,7 +520,7 @@ public partial class MainViewModel : ObservableObject
                 StartQpcTicks: 0,
                 TotalSamplesWritten: (long)(duration.TotalSeconds * 44100));
 
-            bool transcribe = !string.IsNullOrWhiteSpace(_secretStore.Load().SonioxApiKey);
+            bool transcribe = true;
             var meeting = new MeetingRecord
             {
                 Id = id,
@@ -598,6 +559,19 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void TranscribeLocally()
+    {
+        if (!CanAnalyze || SelectedMeeting is null || IsRecording) return;
+        _jobOrchestrator.EnqueueMeeting(SelectedMeeting.Id);
+    }
+
+    [RelayCommand]
+    private void CancelProcessing()
+    {
+        if (SelectedMeeting is not null) _jobOrchestrator.CancelMeeting(SelectedMeeting.Id);
+    }
+
+    [RelayCommand]
     private async Task RunOrRefreshAnalysisAsync()
     {
         if (!CanAnalyze || SelectedMeeting is null || IsRecording)
@@ -608,12 +582,12 @@ public partial class MainViewModel : ObservableObject
             var meeting = await _repository.GetMeetingAsync(SelectedMeeting.Id);
             if (meeting is null || meeting.Status == MeetingStatus.Live)
                 return;
-            var secrets = _secretStore.Load();
-            if (meeting.TranscriptSource != TranscriptSourceMode.AsyncRefined && string.IsNullOrWhiteSpace(secrets.SonioxApiKey))
+            if (meeting.TranscriptSource != TranscriptSourceMode.AsyncRefined)
             {
-                WarningBanner = AppText.Get("Message120");
+                WarningBanner = AppText.Get("Local.ReviewFirst");
                 return;
             }
+            var secrets = _secretStore.Load();
             if (meeting.TranscriptSource == TranscriptSourceMode.AsyncRefined && string.IsNullOrWhiteSpace(secrets.OpenAiApiKey))
             {
                 WarningBanner = AppText.Get("Message121");
@@ -665,6 +639,32 @@ public partial class MainViewModel : ObservableObject
         long end = speaker.SampleEndMs > speaker.SampleStartMs ? speaker.SampleEndMs : speaker.SampleStartMs + 4000;
         if (LoadPlayback(ResolvePlayableAudioPath(SelectedMeeting!, speaker.SourceChannel)))
             _playbackService.SeekAndPlay(speaker.SampleStartMs, end);
+    }
+
+    [ObservableProperty] private string _manualSpeakerName = "";
+    [ObservableProperty] private SpeakerItemViewModel? _selectedManualSpeaker;
+
+    partial void OnSelectedManualSpeakerChanged(SpeakerItemViewModel? value)
+    {
+        if (value is not null && !string.IsNullOrWhiteSpace(value.DisplayName))
+            ManualSpeakerName = value.DisplayName;
+    }
+
+    [RelayCommand]
+    private async Task AssignSegmentSpeakerAsync(CaptionDisplayItem? segment)
+    {
+        if (segment is null || SelectedMeeting is null || !HasLoadedMeeting()) return;
+        if (string.IsNullOrWhiteSpace(ManualSpeakerName))
+        {
+            WarningBanner = AppText.Get("Local.SpeakerName");
+            return;
+        }
+        try
+        {
+            await _repository.AssignSegmentSpeakerAsync(SelectedMeeting.Id, segment.SegmentId, ManualSpeakerName);
+            await LoadMeetingDetailAsync(SelectedMeeting);
+        }
+        catch (Exception ex) { WarningBanner = ex.Message; }
     }
 
     [RelayCommand]
@@ -986,12 +986,6 @@ public partial class MainViewModel : ObservableObject
             Captions.Add(item);
     }
 
-    private void OnLiveAudioChunkAvailable(object? sender, AudioChunk chunk)
-    {
-        if (LiveTranslationEnabled)
-            _ = _liveCoordinator.FeedAudioChunkAsync(chunk);
-    }
-
     private void OnCaptureHealthUpdated(object? sender, CaptureHealthEvent e)
     {
         Dispatch(() =>
@@ -1034,29 +1028,6 @@ public partial class MainViewModel : ObservableObject
             {
                 _updatingPlaybackFromTimer = false;
             }
-        });
-    }
-
-    private void OnLiveDraftUpdated(object? sender, LiveCaptionDraftEvent e)
-    {
-        Dispatch(() =>
-        {
-            DraftSpeaker = AppText.Format("Message153", (e.SpeakerLabel), (e.OriginalLanguage));
-            DraftOriginalText = e.DraftOriginalText;
-            DraftTranslatedText = e.DraftTranslatedText;
-        });
-    }
-
-    private void OnLiveFinalCommitted(object? sender, LiveCaptionFinalEvent e)
-    {
-        Dispatch(() =>
-        {
-            var ts = TimeSpan.FromMilliseconds(e.StartMs).ToString(@"mm\:ss");
-            var item = new CaptionDisplayItem(e.SegmentId, e.StartMs, e.EndMs, ts, e.SpeakerName, e.OriginalLanguage, e.OriginalText, e.TranslatedText);
-            _allLoadedCaptions.Add(item);
-            Captions.Add(item);
-            DraftOriginalText = string.Empty;
-            DraftTranslatedText = string.Empty;
         });
     }
 

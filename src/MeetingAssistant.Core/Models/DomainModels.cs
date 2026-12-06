@@ -39,11 +39,11 @@ public sealed class MeetingRecord
     public CaptureMode CaptureMode { get; set; } = CaptureMode.DualLoopbackAndMic;
     public bool LocalMultiSpeaker { get; set; }
     public string? TargetAppName { get; set; }
-    public bool LiveTranslationEnabled { get; set; } = true;
+    public bool LiveTranslationEnabled { get; set; }
     public string PreferredLanguage { get; set; } = "tr";
     public MeetingStatus Status { get; set; } = MeetingStatus.Live;
     public TranscriptSourceMode? TranscriptSource { get; set; }
-    public string SttProvider { get; set; } = "soniox_v6";
+    public string SttProvider { get; set; } = "whisper_local";
     public string ExternalJobsJson { get; set; } = "[]";
     public string AudioTracksJson { get; set; } = "[]";
     public string? PlaybackAudioPath { get; set; }
@@ -98,7 +98,7 @@ public sealed class SegmentTranslation
     public long SegmentId { get; set; }
     public string TargetLang { get; set; } = "tr";
     public string TranslatedText { get; set; } = string.Empty;
-    public string Provider { get; set; } = "soniox_rt_v6";
+    public string Provider { get; set; } = "legacy";
 }
 
 public sealed class MeetingReportRecord

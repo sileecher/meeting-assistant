@@ -42,3 +42,9 @@ transcripts/
 TestResults/
 artifacts/
 publish/
+
+# Local inference weights and native development downloads
+models/
+*.bin
+*.onnx
+*.download

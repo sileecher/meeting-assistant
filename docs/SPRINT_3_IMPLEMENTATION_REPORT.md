@@ -1,5 +1,7 @@
 # Sprint 3 — Soniox transcription, speaker management and integration stabilization
 
+> **Historical Notice (Superseded in Sprint 3.1):** The Soniox cloud batch/realtime transcription architecture documented in this Sprint 3 report has been **superseded** by the Sprint 3.1 local-first `Whisper.NET` migration ([SPRINT_3_1_IMPLEMENTATION_REPORT.md](SPRINT_3_1_IMPLEMENTATION_REPORT.md)). Provider-independent transcript post-processing, speaker management, playback, and SQLite safeguards from Sprint 3 remain active; this document is preserved unaltered below as the historical Sprint 3 record.
+
 Verification date: **5 December 2026, Europe/Istanbul**. Branch: `speakers`.
 Changes are uncommitted. No push, merge, branch deletion, worktree cleanup,
 microphone capture, computer-audio capture, audible test or paid API call occurred.

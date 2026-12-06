@@ -54,11 +54,14 @@ public sealed class AppSettings
     public bool AutoGenerateReport { get; set; } = false;
     public bool EnableLiveTtsByDefault { get; set; } = false;
 
-    public string SonioxRealtimeEndpoint { get; set; } = "wss://stt-rt.soniox.com/transcribe-websocket";
-    public string SonioxApiBaseUrl { get; set; } = "https://api.soniox.com/v1";
     public string OpenAiApiBaseUrl { get; set; } = "https://api.openai.com/v1";
     public string OpenAiReportModel { get; set; } = "gpt-5.4-mini";
     public string SileroVadModelPath { get; set; } = Path.Combine(AppContext.BaseDirectory, "Assets", "silero_vad.onnx");
+
+    public string LocalModelId { get; set; } = "small";
+    public string LocalRuntime { get; set; } = "auto";
+    public int LocalThreads { get; set; } = 2;
+    public string ModelsDirectory => Path.Combine(DataDirectory, "models");
 
     public string DatabasePath => Path.Combine(DataDirectory, "meetings.db");
     public string RecordingsDirectory => Path.Combine(DataDirectory, "recordings");

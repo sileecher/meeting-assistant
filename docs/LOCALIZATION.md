@@ -3,7 +3,7 @@
 ## Scope and architecture
 
 Supported UI languages are tr-TR and en-US; the default is Turkish. Core embeds
-`Localization/tr-TR.json` and `en-US.json`, each with 361 matching nonempty keys (349 original plus 12 Sprint 2 recording keys).
+`Localization/tr-TR.json` and `en-US.json`, each with **378** matching nonempty UTF-8 keys (including Sprint 3.1 `Local.*` model, runtime, privacy, and manual speaker attribution keys; all obsolete `Soniox*` keys removed).
 AppText provides centralized catalog lookup, message formatting and explicit UI
 culture. WPF LocalizationService applies that catalog as a dynamic ResourceDictionary,
 updates culture-bound values and raises a local presentation event. No duplicated
@@ -37,13 +37,12 @@ back to Turkish. Existing known settings remain serialized. Save failure retains
 the previous preference/culture and shows a localized error. The legacy settings
 save implementation is not redesigned into a database or new configuration system.
 
-The five language concepts remain independent:
+The four active language concepts remain independent:
 
-1. ApplicationLanguage: application-owned UI and presentation culture.
-2. Meeting speech/transcription hints: existing Soniox multilingual configuration.
-3. Original transcript language/text: stored source data, never rewritten.
-4. ReportLanguageIndex: selects Turkish/English data from the stored bilingual report.
-5. Optional live translation language: existing PreferredLanguage/live settings.
+1. `ApplicationLanguage`: application-owned UI and presentation culture (`tr-TR` / `en-US`).
+2. `PreferredLanguage`: local Whisper transcription language (`auto`, `tr`, or `en`).
+3. Original transcript language/text: stored source speech data (plus any historical `segment_translations`), never rewritten when switching UI language.
+4. `ReportLanguageIndex`: selects Turkish or English projections from the stored bilingual OpenAI report.
 
 Changing UI language preserves CurrentPage, meeting title, search/filter IDs,
 unsaved speaker names, fixture active state and report selection. It rebuilds local
@@ -108,3 +107,9 @@ culture switch; no report, transcription or device call is needed for translatio
 Message-envelope regexes are cached and prefix-filtered. Messages exceeding 8192
 characters are preserved as external content; bounded matching timeouts leave an
 envelope unmatched instead of interrupting the language switch or recording.
+
+## Sprint 3.1 UTF-8 repair and local-first catalog update
+
+During Sprint 3.1 migration, a helper script read UTF-8 files using the Windows default single-byte codepage, briefly introducing UTF-8 mojibake. All affected JSON catalogs and C# files were restored and verified with strict UTF-8 decoding (`UTF8Encoding(false, true)`), checking for zero `U+FFFD` replacement characters, zero mojibake sequences, and zero `letter?letter` ASCII substitutions across all **378** matching `tr-TR` and `en-US` keys.
+
+Obsolete Soniox error/status keys were removed and replaced by `Local.*` keys (`Local.Model`, `Local.Language`, `Local.Auto`, `Local.Device`, `Local.Cpu`, `Local.CpuFallback`, `Local.MissingModel`, `Local.InvalidModel`, `Local.DiskFull`, `Local.Loading`, `Local.RuntimeFailure`, `Local.ManualSpeakers`, `Local.Progress`, `Local.Privacy`, `Local.Download`, `Local.Delete`, `Local.DeleteConfirm`, `Local.Installed`, `Local.NotInstalled`, `Local.Downloading`, `Local.DownloadCancelled`, `Local.DownloadFailed`, `Local.Gpu`, `Local.Transcribe`, `Local.ReviewFirst`, `Local.RuntimeUsed`, `Local.SpeakerName`, `Local.AssignSpeaker`). `AppText.TranslateMessage` also relocalizes `Local.*` status/error envelopes and nested `Local.*` reasons inside `Message040`/`Message041` when switching between Turkish and English at runtime.
