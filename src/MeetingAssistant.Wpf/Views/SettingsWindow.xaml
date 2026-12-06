@@ -32,8 +32,8 @@
                         <TextBlock x:Name="ModelStatus" TextWrapping="Wrap"/>
                         <StackPanel Orientation="Horizontal">
                             <Button x:Name="DownloadButton" Content="{DynamicResource Local.Download}" Click="OnDownloadModel"/>
-                            <Button Content="{DynamicResource UiIptal}" Click="OnCancelDownload"/>
-                            <Button Content="{DynamicResource Local.Delete}" Click="OnDeleteModel"/>
+                            <Button AutomationProperties.AutomationId="OnCancelDownload" Content="{DynamicResource UiIptal}" Click="OnCancelDownload"/>
+                            <Button AutomationProperties.AutomationId="OnDeleteModel" Content="{DynamicResource Local.Delete}" Click="OnDeleteModel"/>
                         </StackPanel>
                         <ProgressBar x:Name="ModelProgress" Minimum="0" Maximum="100" Height="8"/>
                         <TextBlock Text="{DynamicResource Local.Device}"/>
@@ -45,8 +45,8 @@
                         <TextBlock x:Name="DiarizationStatus" Style="{StaticResource SecondaryText}" TextWrapping="Wrap"/>
                         <StackPanel Orientation="Horizontal">
                             <Button x:Name="DiarizationDownloadButton" Content="{DynamicResource Local.DiarizationDownload}" Click="OnDownloadDiarizationModels"/>
-                            <Button Content="{DynamicResource UiIptal}" Click="OnCancelDiarizationDownload"/>
-                            <Button Content="{DynamicResource Local.DiarizationDelete}" Click="OnDeleteDiarizationModels"/>
+                            <Button AutomationProperties.AutomationId="OnCancelDiarizationDownload" Content="{DynamicResource UiIptal}" Click="OnCancelDiarizationDownload"/>
+                            <Button AutomationProperties.AutomationId="OnDeleteDiarizationModels" Content="{DynamicResource Local.DiarizationDelete}" Click="OnDeleteDiarizationModels"/>
                         </StackPanel>
                         <ProgressBar x:Name="DiarizationProgress" Minimum="0" Maximum="100" Height="8"/>
                         <TextBlock Text="{DynamicResource Local.ManualSpeakers}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
@@ -83,7 +83,7 @@
                         <TextBlock x:Name="StoragePathLabel" Style="{StaticResource SecondaryText}"/>
                     </StackPanel>
                 </Border>
-                <Expander Header="{DynamicResource UiGelismisAyarlar}" Margin="0,8,0,24">
+                <Expander AutomationProperties.AutomationId="UiGelismisAyarlar" Header="{DynamicResource UiGelismisAyarlar}" Margin="0,8,0,24">
                     <StackPanel Margin="0,12">
                         <TextBlock Text="{DynamicResource UiKsaKonusmacyIncelemeyeIsaretlemeEsigi}"/>
                         <TextBlock x:Name="MinSpkValueText"/>
@@ -95,8 +95,8 @@
             </StackPanel>
         </ScrollViewer>
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-            <Button Content="{DynamicResource UiIptal}" Click="OnCancelClick" IsCancel="True"/>
-            <Button Content="{DynamicResource UiKaydet}" Style="{StaticResource PrimaryButton}" Click="OnSaveClick" IsDefault="True"/>
+            <Button AutomationProperties.AutomationId="OnCancelClick" Content="{DynamicResource UiIptal}" Click="OnCancelClick" IsCancel="True"/>
+            <Button AutomationProperties.AutomationId="OnSaveClick" Content="{DynamicResource UiKaydet}" Style="{StaticResource PrimaryButton}" Click="OnSaveClick" IsDefault="True"/>
         </StackPanel>
     </Grid>
 </Window>

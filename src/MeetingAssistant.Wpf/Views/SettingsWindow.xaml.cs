@@ -118,8 +118,19 @@ public partial class SettingsWindow : Window
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
+        if (!_settings.TryParseAnalysisLimits(InputBudgetBox.Text, OutputBudgetBox.Text, out var inputLimit, out var outputLimit)
+            || LocalNameBox.Text.Trim().Length > 120
+            || !System.Text.RegularExpressions.Regex.IsMatch(OpenAiModelBox.Text.Trim(), @"^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$"))
+        {
+            ConfirmationDialog.ShowMessage(AppText.Get("Settings.InvalidInput"), AppText.Get("SettingsTitle"));
+            return;
+        }
         var newOpenAi = string.IsNullOrWhiteSpace(OpenAiKeyBox.Password) ? _existingSecrets.OpenAiApiKey : OpenAiKeyBox.Password.Trim();
-        _secretStore.Save(new ApiSecrets(newOpenAi));
+        // Offline sessions deliberately do not load keys. A blank field must preserve the
+        // encrypted file without decrypting or overwriting an existing credential.
+        if (!string.IsNullOrWhiteSpace(OpenAiKeyBox.Password) ||
+            Environment.GetEnvironmentVariable("MEETING_ASSISTANT_OFFLINE") != "1")
+            _secretStore.Save(new ApiSecrets(newOpenAi));
 
         if (MicComboBox.SelectedItem is AudioInputDeviceInfo mic)
             _settings.SelectedMicrophoneDeviceId = mic.DeviceId;
@@ -127,10 +138,8 @@ public partial class SettingsWindow : Window
         _settings.LocalUserDisplayName = string.IsNullOrWhiteSpace(LocalNameBox.Text) ? "Ben" : LocalNameBox.Text.Trim();
         if (!string.IsNullOrWhiteSpace(OpenAiModelBox.Text))
             _settings.OpenAiReportModel = OpenAiModelBox.Text.Trim();
-        if (long.TryParse(InputBudgetBox.Text, out var parsedIn) && parsedIn >= 1_024)
-            _settings.AnalysisInputTokenLimit = parsedIn;
-        if (int.TryParse(OutputBudgetBox.Text, out var parsedOut) && parsedOut >= 512)
-            _settings.AnalysisOutputTokenLimit = parsedOut;
+        _settings.AnalysisInputTokenLimit = inputLimit;
+        _settings.AnalysisOutputTokenLimit = outputLimit;
         if (ModelCombo.SelectedItem is LocalModel model) _settings.LocalModelId = model.Id;
         _settings.LocalRuntime = RuntimeCombo.SelectedIndex == 1 ? "cpu" : "auto";
         _settings.PreferredLanguage = PrefLangCombo.SelectedIndex == 2 ? "en" : PrefLangCombo.SelectedIndex == 1 ? "tr" : "auto";

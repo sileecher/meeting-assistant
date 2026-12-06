@@ -16,6 +16,11 @@ if (args.Length > 0 && args[0] == "--benchmark")
     await RunFullBenchmarksAsync(args[1]);
     return;
 }
+if (args.Length > 0 && args[0] == "--live-openai")
+{
+    await RunLiveOpenAiAcceptanceAsync(args[1]);
+    return;
+}
 
 Console.WriteLine("=== Sherpa-ONNX + Silero VAD Compatibility Harness ===");
 Console.WriteLine($"Process Architecture: {RuntimeInformation.ProcessArchitecture}");
@@ -171,4 +176,154 @@ static double ComputeWer(string reference, string hypothesis)
                 Math.Min(dp[i - 1, j] + 1, dp[i, j - 1] + 1),
                 dp[i - 1, j - 1] + (r[i - 1] == h[j - 1] ? 0 : 1));
     return (double)dp[r.Length, h.Length] / r.Length;
+}
+
+static async Task RunLiveOpenAiAcceptanceAsync(string outputJsonPath)
+{
+    const string repoRoot = @"C:\Users\Admin\Desktop\meeting-assistant";
+    outputJsonPath = Path.GetFullPath(outputJsonPath);
+    if (!outputJsonPath.StartsWith(repoRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        throw new ArgumentException("Acceptance evidence must remain inside the repository.");
+    if (File.Exists(outputJsonPath)) throw new IOException("Use a new evidence path; existing API records must be preserved.");
+    var qaDir = Path.Combine(repoRoot, ".tmp", "sprint-6g1-live-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(qaDir);
+
+    var settings = new AppSettings { DataDirectory = qaDir };
+    var secrets = new DpapiSecretStore(settings);
+    var loadedSecrets = secrets.Load();
+    Console.WriteLine($"API Key Resolved (via DPAPI/Env/.env): {!string.IsNullOrWhiteSpace(loadedSecrets.OpenAiApiKey)}");
+    Console.WriteLine($"Configured Model: {settings.OpenAiReportModel} | ReasoningEffort: {settings.OpenAiReasoningEffort} | Endpoint: {settings.OpenAiApiBaseUrl}");
+    if (string.IsNullOrWhiteSpace(loadedSecrets.OpenAiApiKey))
+        throw new InvalidOperationException("OpenAI API key not resolved.");
+
+    var repo = new SqliteMeetingRepository(settings);
+    await repo.InitializeAsync();
+
+    var meetingId = "qa-live-6g1";
+    await repo.UpsertMeetingAsync(new MeetingRecord
+    {
+        Id = meetingId,
+        Title = "Sprint 6G.1 Live Acceptance Sync",
+        MeetingDate = new DateOnly(2026, 12, 6),
+        Status = MeetingStatus.TranscriptReady,
+        TranscriptSource = TranscriptSourceMode.AsyncRefined,
+        PreferredLanguage = "tr",
+        DurationMs = 18000
+    });
+
+    var spk1 = new SpeakerRecord { Id = "spk-ayse", MeetingId = meetingId, SourceChannel = AudioChannelKind.LocalMic, RawLabel = "diar_mic_1", DisplayName = "Ayşe Demir" };
+    var spk2 = new SpeakerRecord { Id = "spk-kerem", MeetingId = meetingId, SourceChannel = AudioChannelKind.RemoteLoopback, RawLabel = "diar_remote_1", DisplayName = "Kerem Kaya" };
+    var seg1 = new TranscriptSegment { MeetingId = meetingId, SpeakerId = spk1.Id, SourceMode = TranscriptSourceMode.AsyncRefined, SeqNo = 1, StartMs = 0, EndMs = 9000, PrimaryLanguage = "tr", Text = "Toplantıya hoş geldiniz. Yeni sürümü Cuma günü yayınlama kararı aldık. Kerem, performans testlerini Perşembe saat 17:00'ye kadar tamamlayacak." };
+    var seg2 = new TranscriptSegment { MeetingId = meetingId, SpeakerId = spk2.Id, SourceMode = TranscriptSourceMode.AsyncRefined, SeqNo = 2, StartMs = 9500, EndMs = 18000, PrimaryLanguage = "tr", Text = "Tamam, Perşembe 17:00'ye kadar performans raporunu paylaşacağım. Also, we agreed to use gpt-6-luna as the default analysis model." };
+    await repo.ReplaceSpeakersAndSegmentsAsync(meetingId, TranscriptSourceMode.AsyncRefined, [spk1, spk2], [seg1, seg2]);
+
+    int actualHttpRequests = 0;
+    using var countingHandler = new CountingHttpHandler(() => actualHttpRequests++);
+    using var http = new HttpClient(countingHandler) { Timeout = TimeSpan.FromMinutes(2) };
+    var provider = new OpenAiGpt54MiniProvider(http, settings, secrets, NullLogger<OpenAiGpt54MiniProvider>.Instance);
+
+    await using var orchestrator = new JobOrchestrator(
+        settings, secrets, repo,
+        new MediaFoundationEncoderService(settings),
+        new DummyStt(),
+        new TranscriptPostProcessor(settings),
+        provider,
+        new ReportValidator(),
+        NullLogger<JobOrchestrator>.Instance);
+
+    var sw = Stopwatch.StartNew();
+    await orchestrator.ProcessMeetingAsync(meetingId, requestReport: true);
+    sw.Stop();
+    var firstLatencyMs = sw.ElapsedMilliseconds;
+    var afterFirst = await repo.GetMeetingAsync(meetingId);
+    var reportRec = await repo.GetLatestReportAsync(meetingId);
+    int callsAfterFirst = actualHttpRequests;
+    bool firstReportSaved = reportRec is not null;
+    Console.WriteLine($"[Live Call 1] Status={afterFirst?.Status}, Error={afterFirst?.ErrorMessage ?? "none"}, Latency={firstLatencyMs}ms, HttpCalls={actualHttpRequests}");
+
+    int callsAfterInProcCache = callsAfterFirst, callsAfterRestartCache = callsAfterFirst;
+    bool reportAvailableAfterSecond = false;
+    if (firstReportSaved)
+    {
+        await orchestrator.ProcessMeetingAsync(meetingId, requestReport: true);
+        callsAfterInProcCache = actualHttpRequests;
+        reportAvailableAfterSecond = await repo.GetLatestReportAsync(meetingId) is not null;
+        var restartedRepo = new SqliteMeetingRepository(settings);
+        await restartedRepo.InitializeAsync();
+        var restartedProvider = new OpenAiGpt54MiniProvider(http, settings, secrets, NullLogger<OpenAiGpt54MiniProvider>.Instance);
+        await using var restartedOrch = new JobOrchestrator(
+            settings, secrets, restartedRepo,
+            new MediaFoundationEncoderService(settings), new DummyStt(), new TranscriptPostProcessor(settings),
+            restartedProvider, new ReportValidator(), NullLogger<JobOrchestrator>.Instance);
+        await restartedOrch.ProcessMeetingAsync(meetingId, requestReport: true);
+        callsAfterRestartCache = actualHttpRequests;
+    }
+    else Console.WriteLine("Cache checks skipped: the first completion failed; no automatic follow-up paid request.");
+
+    // Snapshot final persistence, independently of the first attempt's outcome.
+    var finalMeeting = await repo.GetMeetingAsync(meetingId);
+    reportRec = await repo.GetLatestReportAsync(meetingId);
+    var attempts = await repo.GetAnalysisAttemptsAsync(meetingId);
+    var summary = await repo.GetAggregateUsageSummaryAsync();
+
+    var exporter = new MeetingAssistant.Core.Export.ReportExporter();
+    var transcript = await repo.GetTranscriptAsync(meetingId);
+    var parsedReport = reportRec is null ? null : JsonSerializer.Deserialize<BilingualMeetingReport>(reportRec.ReportJson);
+    var exportedJson = exporter.BuildJson(finalMeeting!, parsedReport, transcript.Speakers, transcript.Segments, isReportStale: false, reportMetadata: reportRec);
+    bool exportContainsSecret = exportedJson.Contains(loadedSecrets.OpenAiApiKey!, StringComparison.Ordinal);
+
+    Console.WriteLine($"[Cache] InProcessCalls={callsAfterInProcCache}, RestartCalls={callsAfterRestartCache}, ExportContainsSecret={exportContainsSecret}");
+    Console.WriteLine($"[Usage] Attempts={summary.TotalAttempts} (ok={summary.SucceededAttempts}, fail={summary.FailedBillableAttempts}), In={summary.KnownInputTokens}, Out={summary.KnownOutputTokens}, Reas={summary.KnownReasoningTokens}, Cached={summary.KnownCachedInputTokens}, EstCost={summary.TotalEstimatedCost} {summary.CostCurrency}");
+
+    var evidence = new
+    {
+        timestampUtc = DateTime.UtcNow.ToString("O"),
+        requestedModel = settings.OpenAiReportModel,
+        reasoningEffort = settings.OpenAiReasoningEffort,
+        endpoint = settings.OpenAiApiBaseUrl,
+        qaDataDirectory = qaDir,
+        firstMeetingStatus = afterFirst?.Status.ToString(),
+        firstErrorMessage = afterFirst?.ErrorMessage,
+        meetingStatus = finalMeeting?.Status.ToString(),
+        errorMessage = finalMeeting?.ErrorMessage,
+        firstRequestLatencyMs = firstLatencyMs,
+        totalHttpRequests = actualHttpRequests,
+        cacheChecksExecuted = firstReportSaved,
+        inProcessCacheHit = firstReportSaved && callsAfterInProcCache == callsAfterFirst,
+        crossRestartCacheHit = reportAvailableAfterSecond && callsAfterRestartCache == callsAfterInProcCache,
+        exportContainsSecret,
+        reportSaved = reportRec is not null,
+        returnedProviderModel = attempts.FirstOrDefault()?.ProviderModel,
+        attempts = attempts.Select(a => new
+        {
+            a.Outcome, a.ConfiguredModel, a.ProviderModel,
+            a.InputTokens, a.CachedInputTokens, a.OutputTokens, a.ReasoningTokens, a.TotalTokens,
+            a.EstimatedCostAmount, a.EstimatedCostCurrency, a.PricingSnapshotJson, a.FailureCodesJson
+        }),
+        aggregateUsage = summary,
+        reportSummaryTr = parsedReport?.ExecutiveSummary?.Tr,
+        reportSummaryEn = parsedReport?.ExecutiveSummary?.En,
+        decisionsCount = parsedReport?.Decisions?.Count ?? 0,
+        actionItemsCount = parsedReport?.ActionItems?.Count ?? 0
+    };
+
+    Directory.CreateDirectory(Path.GetDirectoryName(outputJsonPath)!);
+    await File.WriteAllTextAsync(outputJsonPath, JsonSerializer.Serialize(evidence, new JsonSerializerOptions { WriteIndented = true }));
+    Console.WriteLine($"Saved live acceptance evidence to {outputJsonPath}");
+}
+
+sealed class CountingHttpHandler(Action onSend) : DelegatingHandler(new HttpClientHandler())
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        onSend();
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
+sealed class DummyStt : IAsyncSttProvider
+{
+    public string ProviderName => "dummy";
+    public Task<AsyncSttTranscriptResult> TranscribeAsync(string audioPath, AsyncSttOptions options, IProgress<int>? progress = null, CancellationToken ct = default)
+        => throw new NotSupportedException();
 }

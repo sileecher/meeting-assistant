@@ -54,14 +54,17 @@ public sealed class AppSettings
     public bool AutoGenerateReport { get; set; } = false;
     public bool EnableLiveTtsByDefault { get; set; } = false;
 
+    public const string DefaultOpenAiReportModel = "gpt-6-luna";
+    public const string DefaultOpenAiReasoningEffort = "none";
     public string OpenAiApiBaseUrl { get; set; } = "https://api.openai.com/v1";
-    public string OpenAiReportModel { get; set; } = "gpt-5.4-mini";
+    public string OpenAiReportModel { get; set; } = DefaultOpenAiReportModel;
+    public string OpenAiReasoningEffort { get; set; } = DefaultOpenAiReasoningEffort;
     public long AnalysisInputTokenLimit { get; set; } = 64_000;
     public int AnalysisOutputTokenLimit { get; set; } = 8_000;
     public long AnalysisContextWindow { get; set; } = 80_000;
-    public decimal? AnalysisInputPricePerMillion { get; set; }
-    public decimal? AnalysisOutputPricePerMillion { get; set; }
-    public decimal? AnalysisCachedInputPricePerMillion { get; set; }
+    public decimal? AnalysisInputPricePerMillion { get; set; } = 0.10m;
+    public decimal? AnalysisOutputPricePerMillion { get; set; } = 0.50m;
+    public decimal? AnalysisCachedInputPricePerMillion { get; set; } = 0.01m;
     public string AnalysisPriceCurrency { get; set; } = "USD";
 
     public Analysis.AnalysisProviderOptions CreateAnalysisProviderOptions()
@@ -102,8 +105,24 @@ public sealed class AppSettings
     public string SecretsPath => Path.Combine(DataDirectory, "secrets.dpapi");
     public string SettingsJsonPath => _loadedSettingsPath ?? Path.Combine(DataDirectory, "settings.json");
 
+    public bool TryParseAnalysisLimits(string inputText, string outputText, out long input, out int output)
+    {
+        input = 0; output = 0;
+        return long.TryParse(inputText, out input) && int.TryParse(outputText, out output)
+            && input >= 1_024 && output is >= 512 and <= 32_000
+            && input <= AnalysisContextWindow - output;
+    }
+
     public static AppSettings LoadOrDefault()
-        => LoadOrDefault(new AppSettings().SettingsJsonPath);
+    {
+        var directory = Environment.GetEnvironmentVariable("MEETING_ASSISTANT_DATA_DIRECTORY");
+        if (string.IsNullOrWhiteSpace(directory)) return LoadOrDefault(new AppSettings().SettingsJsonPath);
+        if (!Path.IsPathFullyQualified(directory)) throw new ArgumentException("MEETING_ASSISTANT_DATA_DIRECTORY must be absolute.");
+        var settings = LoadOrDefault(Path.Combine(directory, "settings.json"));
+        // The explicit process override wins over a stale path inside the settings file.
+        settings.DataDirectory = Path.GetFullPath(directory);
+        return settings;
+    }
 
     /// <summary>Retains the discovery path so redirected data storage does not lose preferences on restart.</summary>
     public static AppSettings LoadOrDefault(string settingsPath)
@@ -118,6 +137,13 @@ public sealed class AppSettings
                 if (loaded is not null)
                 {
                     loaded._loadedSettingsPath = defaults._loadedSettingsPath;
+                    if (string.IsNullOrWhiteSpace(loaded.OpenAiReportModel) ||
+                        string.Equals(loaded.OpenAiReportModel, "gpt-5.4-mini", StringComparison.OrdinalIgnoreCase))
+                    {
+                        loaded.OpenAiReportModel = DefaultOpenAiReportModel;
+                    }
+                    if (string.IsNullOrWhiteSpace(loaded.OpenAiReasoningEffort))
+                        loaded.OpenAiReasoningEffort = DefaultOpenAiReasoningEffort;
                     return loaded;
                 }
             }

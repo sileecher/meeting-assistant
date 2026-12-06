@@ -28,6 +28,7 @@ public partial class MainViewModel
     private bool _changingLanguage;
     private readonly List<(MeetingRecord Meeting, BilingualMeetingReport Report)> _taskReports = new();
     public string SelectedMeetingTitle => SelectedMeeting?.Title ?? AppText.Get("Message162");
+    [ObservableProperty] private string _selectedMeetingTitleDraft = "";
     [ObservableProperty] private int _reportLanguageIndex;
     [ObservableProperty] private int _detailTabIndex;
     [ObservableProperty] private int _completedReportCount;

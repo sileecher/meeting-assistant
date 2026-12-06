@@ -1,90 +1,159 @@
-# Meeting Assistant
+<p align="center">
+  <img src="src/MeetingAssistant.Wpf/Assets/Branding/app-icon-128.png" alt="Meeting Assistant Logo" width="96" height="96" />
+</p>
 
-<img src="src/MeetingAssistant.Wpf/Assets/Branding/logo-light.svg" width="72" alt="Meeting Assistant original logo">
+<h1 align="center">Meeting Assistant</h1>
 
-A local-first native Windows desktop application for recording or importing meetings, transcribing speech locally on CPU with **Whisper.NET**, reviewing timestamped transcripts with local speaker management and manual per-segment speaker attribution, and generating structured Turkish/English **OpenAI** report drafts only upon explicit user authorization.
+<p align="center">
+  <strong>Local-first Windows desktop assistant for meeting recording, offline Whisper transcription, local speaker diarization, and explicit bilingual AI reporting.</strong>
+</p>
 
-All audio capture, media import, speech-to-text inference, transcript review, speaker attribution, SQLite persistence, and Markdown/JSON/WAV exports run locally on the user's computer. Raw meeting audio is never sent to any external service. After a local Whisper model is installed in Settings, transcription works offline without any API key.
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.tr.md">Türkçe</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20(win--x64)-512BD4" alt=".NET 10 WPF" />
+  <img src="https://img.shields.io/badge/Transcription-Whisper.NET%201.9.1%20(CPU)-0F766E" alt="Whisper.NET" />
+  <img src="https://img.shields.io/badge/Diarization-Sherpa--ONNX%202.0.3%20(CPU)-1D4ED8" alt="Sherpa-ONNX" />
+  <img src="https://img.shields.io/badge/Storage-SQLite%20%2B%20DPAPI-334155" alt="SQLite + DPAPI" />
+  <img src="https://img.shields.io/badge/Localization-tr--TR%20%7C%20en--US%20(397%20keys)-0369A1" alt="Localization" />
+</p>
+
+---
+
+## Overview
+
+**Meeting Assistant** is a privacy-first native Windows desktop application built with **.NET 10** and **WPF**. Audio capture, speech-to-text transcription, and anonymous speaker diarization run **100% locally on CPU** with zero cloud audio uploads. Structured bilingual meeting reports (Turkish & English) are generated **only on explicit user request** via OpenAI with persistent SQLite caching and transparent token/cost accounting.
+
+## Key Features
+
+- **Crash-Safe Dual-Channel Audio Capture:** WASAPI microphone, per-application process loopback, and dual-channel recording with PCM crash recovery and AAC/M4A encoding.
+- **Offline Local Transcription (`Whisper.NET 1.9.1`):** CPU-only multilingual transcription (`Base` / `Small` / `Medium` GGML models) with explicit user-initiated downloads, SHA-256 verification, and zero auto-downloads at startup.
+- **Offline Local Speaker Diarization (`Sherpa-ONNX 2.0.3`):** Automatic anonymous per-meeting speaker separation (`pyannote-segmentation-3-0` + `3D-Speaker ERes2Net`, ~28 MB total) with deterministic maximum-overlap timestamp alignment (`SpeakerDiarizationAligner`) and graceful fallback to manual attribution.
+- **Transcript & Speaker Review:** Manual speaker renaming, merging, filtering, per-segment speaker assignment, segment exclusion, playback navigation, and stale-report detection.
+- **Explicit Bilingual AI Reporting & Persistent Cache:** Single-request strict JSON-schema bilingual reports (`tr` & `en`), SHA-256 `AnalysisIdentity` SQLite report caching across restarts, configurable model & token budgets, persistent `analysis_attempts` usage ledger (input, cached input, output, and reasoning tokens), and historical pricing snapshots.
+- **Meeting History & Safe Deletion:** Parameterized SQLite search (title, transcript, speaker names), status/type filtering, ASC/DESC date sorting, inline title renaming, and confirmed deletion with path-traversal and filesystem reparse-point protection.
+- **Offline Export (`Markdown` & `meeting-export-v1` JSON):** UTF-8 exports preserving Turkish characters, speaker attribution, timestamps, structured reports, and analysis metadata with zero secrets.
+- **Bilingual UI:** Full Turkish (`tr-TR`) and English (`en-US`) interface parity (**397 / 397** matching keys).
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/home-view.png" alt="Meeting Assistant Home View" width="48%" />
+  <img src="docs/screenshots/history-view.png" alt="Meeting Assistant History View" width="48%" />
+</p>
+
+## Architecture & Data Flow
+
+```mermaid
+flowchart LR
+    A[WASAPI Mic / App Loopback / Import] --> B[Crash-Safe PCM & M4A]
+    B --> C[Whisper.NET CPU Transcription]
+    B --> D[Sherpa-ONNX CPU Diarization]
+    C --> E[SpeakerDiarizationAligner]
+    D --> E
+    E --> F[TranscriptPostProcessor]
+    F --> G[(Canonical SQLite DB)]
+    G --> H[WPF Review, History & Playback]
+    G --> I[Markdown & JSON Export]
+    G -- Explicit User Request --> J{AnalysisIdentity Cache Hit?}
+    J -- Yes --> H
+    J -- No --> K[OpenAI Structured Analysis]
+    K --> L[(meeting_reports + analysis_attempts)]
+    L --> H
+```
 
 ## Technology Stack
 
-- **Desktop UI & Architecture:** C#, .NET 10 (`net10.0-windows`), WPF/XAML, MVVM (`CommunityToolkit.Mvvm`)
-- **Audio & Media:** WASAPI microphone, process-isolated loopback (Windows build `20348+`, with explicit warned system-loopback fallback on older builds), Windows Media Foundation, NAudio playback
-- **Local Speech-to-Text:** `Whisper.net` `1.9.1` + `Whisper.net.Runtime` `1.9.1` (`win-x64` CPU baseline; pinned multilingual `ggerganov/whisper.cpp` GGML models verified by byte size and SHA-256)
-- **Speaker Management:** Local speaker rename, confirmed merge, report exclusion/restoration, speaker filtering, and transactional manual per-segment speaker attribution (automatic local diarization is planned for Sprint 3.2 and is **not** active in Sprint 3.1)
-- **Local Persistence:** SQLite WAL (`Microsoft.Data.Sqlite`) and Windows CurrentUser DPAPI (`secrets.dpapi` for optional OpenAI key)
-- **Explicit AI Analysis:** OpenAI `/v1/chat/completions` (`gpt-5.4-mini` default, strict JSON schema, `store=false`, Sprint 4A token-budget preflight and exact-quote grounding validation)
-- **Localization & Branding:** Immediate runtime Turkish (`tr-TR`) and English (`en-US`) UI switching (378 matching keys), original vector branding, and 7-frame embedded Windows executable icon
+| Layer | Technology |
+| --- | --- |
+| UI Framework | .NET 10 (`net10.0-windows`), WPF, CommunityToolkit.Mvvm |
+| Local Transcription | `Whisper.net` 1.9.1 + `Whisper.net.Runtime` 1.9.1 (CPU `win-x64`) |
+| Local Diarization | `org.k2fsa.sherpa.onnx` 2.0.3 (CPU `win-x64`) |
+| VAD & Audio | `Microsoft.ML.OnnxRuntime` 1.19.2 (Silero VAD), `NAudio.Wasapi` 2.2.1 |
+| Persistence & Secrets | `Microsoft.Data.Sqlite` 10.0.15 (WAL), Windows DPAPI (`ProtectedData`) |
+| Testing | xUnit (`MeetingAssistant.Tests` + portable `MeetingAssistant.Portable.Tests`) |
 
-## Prerequisites
+## Windows Prerequisites
 
-- **Operating System:** 64-bit Windows 10 or Windows 11 (`x64`). Process-isolated application loopback requires Windows build `20348+` (Windows 11 / Server 2022+); older Windows 10 builds warn before using broader system-audio fallback.
-- **Runtimes:**
-  - .NET 10 SDK (`10.0.x`) for building from source, or .NET 10 Windows Desktop Runtime (`x64`) for running framework-dependent publish output.
-  - **Microsoft Visual C++ 2015–2022 Redistributable (`x64`)** — required by bundled native `Whisper.net` CPU libraries (`whisper.dll`, `ggml-cpu-whisper.dll`, `ggml-base-whisper.dll`, `ggml-whisper.dll`, including OpenMP `VCOMP140.DLL` and `MSVCP140.dll`).
-  - Windows Media Foundation codecs for `.m4a`/`.mp3`/`.mp4` encoding and import.
-- Clean-machine distribution verification on an unconfigured Windows profile remains a Sprint 6 gate.
+- Windows 10/11 (`x64`)
+- [.NET 10 SDK / Desktop Runtime](https://dotnet.microsoft.com/) (`x64`)
+- Visual C++ 2015–2022 Redistributable (`x64`)
 
-## Build, Test, and Run
-
-From `C:\Users\Admin\Desktop\meeting-assistant` in PowerShell (if global `PATH` points to an older .NET SDK, prepend the installed .NET 10 SDK first):
+## Build, Test & Publish
 
 ```powershell
-$env:DOTNET_ROOT_X64 = "$env:LOCALAPPDATA\MeetingAssistant\dotnet"
-$env:PATH = "$env:DOTNET_ROOT_X64;$env:PATH"
-dotnet --version
-
-dotnet build MeetingAssistant.sln -c Release
-dotnet test MeetingAssistant.sln -c Release
-dotnet run --project src/MeetingAssistant.Wpf/MeetingAssistant.Wpf.csproj -c Release
-```
-
-`Start-MeetingAssistant.cmd` builds and launches the WPF executable when .NET 10 is discoverable on `PATH` or standard user SDK paths.
-
-## Model Setup, Privacy, and Optional OpenAI Configuration
-
-1. **No API Key Needed for Recording or Local Transcription:** Open the app, record or import audio, and browse stored meetings without entering any credentials.
-2. **Install a Local Whisper Model (One-Time Setup):**
-   - Open **Ayarlar** (Settings) -> **Ayarları düzenle** (Edit settings).
-   - Under **Transkripsiyon** (Transcription), select a multilingual Whisper GGML model (`small` default, `base`, or `medium`) and click **Modeli indir** (Download model).
-   - `LocalModelManager` checks free disk space (`model size + 64 MiB`), streams from the pinned `ggerganov/whisper.cpp` revision (`5359861c739e955e79d9a303bcbc70fb988958b1`), verifies exact byte size and SHA-256 digest, and stores the model under `%LOCALAPPDATA%\MeetingAssistant\models`. Models are never downloaded silently at startup.
-   - Processing device uses the verified **CPU** runtime (`Automatic` / `CPU`). Vulkan GPU acceleration is currently disabled due to an observed native `0xC0000005` initialization crash on the test host.
-3. **Optional OpenAI Key for Meeting Reports:**
-   - Enter an OpenAI API key in Settings (encrypted via Windows CurrentUser DPAPI in `secrets.dpapi`; blank input preserves an existing key) or set `OPENAI_API_KEY` in the process environment. `.env.example` is a documentation template only; `.env` files are not auto-loaded.
-   - OpenAI is called **only** when you explicitly click **Analiz / Rapor** (Analysis / report) on a meeting with a completed canonical transcript. Only compact included transcript text and meeting context are sent—never raw audio.
-
-## Typical Workflow
-
-1. Create a meeting (**Yeni Toplantı**) with microphone, application audio, or both (after obtaining participant consent), or import a `.wav`, `.mp3`, `.m4a`, or `.mp4` file.
-2. Transcribe locally on CPU (queued automatically after valid capture/import when a local model is installed, or triggered/retried anytime via **Yerelde transkripsiyon / yeniden dene**). Active local jobs can be cancelled safely.
-3. Review timestamped segments, filter or search locally, rename/merge/exclude speakers, and use **Konuşmacı ata** (Assign speaker) to attribute individual segments manually when multiple people shared an audio source.
-4. Optionally click **Analiz / Rapor** to generate a grounded Turkish/English OpenAI report draft, inspect source citations, and export stored results locally to **Markdown**, **JSON**, or **WAV** (raw recorded tracks).
-
-## Portable Tests and Docker
-
-`MeetingAssistant.Portable.Tests` (`net10.0`) validates portable domain, localization, audio-integrity, post-processing, report grounding, token-budget, and SQLite logic without WPF, WASAPI, DPAPI, or native Windows Whisper DLLs:
-
-```powershell
+# Restore and run portable tests (locked mode, cross-platform net10.0)
 dotnet restore src/MeetingAssistant.Portable.Tests/MeetingAssistant.Portable.Tests.csproj --locked-mode
 dotnet test src/MeetingAssistant.Portable.Tests/MeetingAssistant.Portable.Tests.csproj -c Release --no-restore
-docker compose -p meeting-assistant-dev config --quiet
-# When an active Linux Docker engine is already running:
-docker compose -p meeting-assistant-dev build portable-tests
-docker compose -p meeting-assistant-dev run --rm --no-deps portable-tests
+
+# Build and run full Windows test suite
+dotnet test src/MeetingAssistant.Tests/MeetingAssistant.Tests.csproj -c Release
+
+# Publish Windows x64 Release (non-win-x64 native payloads automatically excluded)
+dotnet publish src/MeetingAssistant.Wpf/MeetingAssistant.Wpf.csproj -c Release -r win-x64 --self-contained false -o artifacts/publish
 ```
 
-Model weights (`models/`, `*.bin`, `*.onnx`, `*.download`), user recordings, databases, and secrets are excluded from Git and Docker build contexts.
+## Local Model & API Key Setup
 
-## Current Verification Status (Sprint 3.1 — 5 December 2026)
+1. **Local Whisper Models:** Open **Settings -> Transcription**, select `small` (default) or `base`, and click **Download model**. Models are downloaded on-demand with SHA-256 verification and stored under `%LOCALAPPDATA%\MeetingAssistant\models`.
+2. **Local Diarization Models:** In **Settings -> Transcription**, click **Download diarization models** (~28 MB: `pyannote-segmentation-3-0.int8.onnx` + `3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx`). If not installed, speakers remain anonymous/unknown for manual assignment.
+3. **OpenAI API Key (Optional):** Open **Settings -> AI Analysis**, enter your API key, and click **Save**. Keys are encrypted per-user with Windows DPAPI (`%LOCALAPPDATA%\MeetingAssistant\secrets.dpapi`) and are never logged, exported, or sent without an explicit report request.
 
-- **Build & Tests:** Release build passes with `0` warnings and `0` errors; **192 Windows** and **99 portable** test executions pass (`0` failed, `0` skipped).
-- **Actual Local CPU Inference:** Verified in isolated `tools/InferenceAcceptance` runs with `ggml-base.bin` (`2` threads, `AMD Ryzen 7 5700U`) on public-domain English (`jfk.wav`, `11.0s` in `3.92s`–`4.76s`, RTF `0.36`–`0.43`) and `CC0` Turkish (`tr-tesekkur-ederim-riff.wav`, `" Teşekkür ederim."` in `tr` and `auto` modes) with `0` HTTP calls and `0` `.NET System.Net` starts.
-- **Open Gates:** Automatic local speaker diarization (`Sprint 3.2`), representative `small`-model/long-meeting benchmarks (`Sprint 3.2`), persistent AI policy/usage settings (`Sprint 4B`), physical recording/audible playback, authorized live OpenAI evaluation, Linux Docker daemon execution, and clean-machine Windows distribution (`Sprint 6`).
+## AI Model Selection & Token Optimization
 
-## Documentation Index
+- **Default Model:** `gpt-6-luna` (`reasoning_effort = "none"`, standard pricing: \$0.10 / 1M input, \$0.01 / 1M cached input, \$0.50 / 1M output; configurable in Settings).
+- **Token Budgets:** Configurable input limit (`64,000`), output limit (`8,000`), and context window (`80,000`) evaluated locally before any API call.
+- **Persistent Caching & Usage Ledger:** Equivalent requests reuse cached SQLite reports with **0** additional API calls across restarts. Every billable attempt (including failed validation) is recorded in `analysis_attempts` with provider-reported input, cached input, output, and reasoning tokens plus reproducible pricing snapshots.
 
-- [Requirements (FR & NFR)](MEETING_ASSISTANT_REQUIREMENTS.md) · [Roadmap](MEETING_ASSISTANT_ROADMAP.md) · [Traceability Matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md)
-- [System Architecture](docs/architecture.md) · [Current State Audit](docs/CURRENT_STATE_AUDIT.md)
-- [Local Transcription](docs/LOCAL_TRANSCRIPTION.md) · [Model Management](docs/MODEL_MANAGEMENT.md) · [Local Diarization & Attribution](docs/LOCAL_DIARIZATION.md) · [Soniox Removal & Migration](docs/SONIOX_REMOVAL_AND_MIGRATION.md)
-- [Localization](docs/LOCALIZATION.md) · [Branding](docs/BRANDING.md) · [Docker](docs/DOCKER.md) · [UI Verification Checklist](docs/UI_VERIFICATION_CHECKLIST.md)
-- Sprint Reports: [Sprint 1.1](docs/SPRINT_1_1_IMPLEMENTATION_REPORT.md) · [Sprint 2](docs/SPRINT_2_IMPLEMENTATION_REPORT.md) · [Sprint 3 (historical Soniox)](docs/SPRINT_3_IMPLEMENTATION_REPORT.md) · [Sprint 4A](docs/SPRINT_4A_PARALLEL_IMPLEMENTATION_REPORT.md) · [Sprint 3.1](docs/SPRINT_3_1_IMPLEMENTATION_REPORT.md)
+## Privacy & Local-First Design
+
+- Raw audio, recordings, transcripts, and diarization never leave your computer.
+- Zero automatic cloud uploads or background AI requests at startup.
+- Exported Markdown and JSON files never contain API keys or credentials.
+- Meeting deletion validates single-segment IDs, enforces recording directory boundaries, and refuses to follow filesystem reparse points/junctions.
+
+## Project Structure
+
+```text
+src/
+  MeetingAssistant.Core/           # Audio, Whisper, Sherpa-ONNX, SQLite, Analysis, Export, Localization
+  MeetingAssistant.Wpf/            # WPF Views, ViewModels, Branding, Themes
+  MeetingAssistant.Tests/          # Windows integration & offscreen WPF UI tests (195 tests)
+  MeetingAssistant.Portable.Tests/ # Cross-platform net10.0 unit tests (111 tests, locked-mode)
+tools/
+  InferenceAcceptance/             # Local Whisper CPU inference harness
+  DiarizationAcceptance/           # Local Sherpa-ONNX + Whisper E2E benchmark harness
+docs/                              # Architecture, Requirements, Traceability & Sprint Reports
+```
+
+## Verification Results
+
+- **Windows Test Suite (`MeetingAssistant.Tests`, Release):** **195 / 195 passed**
+- **Portable Test Suite (`MeetingAssistant.Portable.Tests`, Release, `--locked-mode`):** **111 / 111 passed**
+- **Release `win-x64` Publish Size:** **28.38 MB** (`38` files, `0` non-`win-x64` native payloads)
+- **NuGet Vulnerability Audit (`--vulnerable --include-transitive`):** **0 vulnerable packages**
+- **Localization Parity:** **397 / 397** matching `tr-TR` / `en-US` keys
+
+## Known Limitations
+
+- Live OpenAI API end-to-end acceptance and model cost comparison (`gpt-5.4-mini` vs. low-cost alternatives) are pending until `secrets.dpapi` is saved on the test machine.
+- Live hardware audio recording (mic/loopback/dual-channel) and 30–60 minute endurance soak testing are pending manual acceptance.
+
+## Documentation & Sprint Reports
+
+- [Sprint 3.1 Implementation Report](docs/SPRINT_3_1_IMPLEMENTATION_REPORT.md) (Local Whisper Migration)
+- [Sprint 3.2 Implementation Report](docs/SPRINT_3_2_IMPLEMENTATION_REPORT.md) (Local Sherpa-ONNX Diarization)
+- [Sprint 4B Implementation Report](docs/SPRINT_4B_IMPLEMENTATION_REPORT.md) (Persistent Analysis Cache & Usage Tracking)
+- [Sprint 5 Implementation Report](docs/SPRINT_5_IMPLEMENTATION_REPORT.md) (Meeting History & Structured JSON Export)
+- [Sprint 6A Technical Audit Report](docs/SPRINT_6A_TECHNICAL_AUDIT_REPORT.md)
+- [Sprint 6G Full Application QA Report](docs/SPRINT_6G_FULL_APPLICATION_QA_REPORT.md)
+
+## Third-Party Acknowledgments & Licenses
+
+- **Whisper.NET / whisper.cpp / OpenAI Whisper:** MIT License
+- **Sherpa-ONNX (`k2-fsa/sherpa-onnx`):** Apache-2.0 License
+- **pyannote-segmentation-3.0 (CNRS):** MIT License
+- **3D-Speaker ERes2Net (ModelScope):** Apache-2.0 License
+- **Microsoft.ML.OnnxRuntime / NAudio:** MIT License

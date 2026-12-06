@@ -125,6 +125,8 @@ public sealed class AiProviderTests
         using var http = new HttpClient(handler);
         var error = await Assert.ThrowsAsync<AnalysisProviderException>(() => Provider(http).GenerateAnalysisAsync(AiOptimizationTests.Request()));
         Assert.Equal(ProviderFailureKind.MalformedResponse, error.Kind); Assert.Equal(130, error.Usage!.TotalTokens); Assert.Equal(1, handler.Calls);
+        Assert.NotEmpty(error.ValidationIssues);
+        Assert.All(error.ValidationIssues, issue => Assert.Matches("^[a-z_]+$", issue.Code));
     }
 
     [Theory]

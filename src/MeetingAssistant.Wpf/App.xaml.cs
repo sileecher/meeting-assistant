@@ -14,6 +14,7 @@ public partial class App : Application
 {
     private ServiceProvider? _serviceProvider;
     private Mutex? _instance;
+    private Presentation.DiagnosticRenderCapture? _renderCapture;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -21,7 +22,11 @@ public partial class App : Application
         Presentation.LocalizationService.Instance.Apply(settings.ApplicationLanguage);
         base.OnStartup(e);
 
-        _instance = new Mutex(initiallyOwned: true, @"Local\MeetingAssistant", out bool firstInstance);
+        var instanceScope = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(System.IO.Path.GetFullPath(settings.DataDirectory).ToUpperInvariant())));
+        var instanceName = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MEETING_ASSISTANT_DATA_DIRECTORY"))
+            ? @"Local\MeetingAssistant" : @"Local\MeetingAssistant-" + instanceScope;
+        _instance = new Mutex(initiallyOwned: true, instanceName, out bool firstInstance);
         if (!firstInstance)
         {
             _instance.Dispose();
@@ -66,6 +71,7 @@ public partial class App : Application
 
         var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
         mainWindow.Show();
+        _renderCapture = Presentation.DiagnosticRenderCapture.StartIfEnabled(settings);
 
         var vm = _serviceProvider.GetRequiredService<MainViewModel>();
         await vm.InitializeAsync();
@@ -73,6 +79,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _renderCapture?.Stop();
         try
         {
             _serviceProvider?.DisposeAsync().AsTask().GetAwaiter().GetResult();

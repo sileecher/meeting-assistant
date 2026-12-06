@@ -392,6 +392,8 @@
   "Analysis.InputTokenLimit": "Giriş token bütçesi",
   "Analysis.OutputTokenLimit": "Çıkış token sınırı",
   "Analysis.UsageSummary": "Toplam analiz: {0} deneme ({1} başarılı, {2} hatalı) | Giriş: {3} | Çıkış: {4} | Akıl yürütme: {5} | Tahmini maliyet: {6}",
+  "Settings.InvalidInput": "Ayarları kontrol edin: konuşmacı adı en fazla 120 karakter olmalı; model geçerli bir model kimliği olmalı; girdi bütçesi en az 1024, çıktı sınırı 512–32000 olmalı ve toplamları bağlam penceresine sığmalıdır. Değişiklikler kaydedilmedi.",
+  "Local.OfflineDownload": "Bu çevrimdışı oturumda indirmeler devre dışıdır.",
   "Meeting.Rename": "Başlığı düzenle",
   "Meeting.Delete": "Toplantıyı sil",
   "Meeting.DeleteConfirm": "“{0}” toplantısı ve kayıtları kalıcı olarak silinsin mi?",
