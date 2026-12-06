@@ -411,6 +411,7 @@
                                 <Button Content="{DynamicResource UiMarkdown}" Command="{Binding ExportMarkdownCommand}" IsEnabled="{Binding CanExport}"/>
                                 <Button Content="JSON" Command="{Binding ExportJsonCommand}" IsEnabled="{Binding CanExport}"/>
                                 <Button Content="WAV" Command="{Binding ExportRecordedWavCommand}" IsEnabled="{Binding CanExportWav}"/>
+                                <Button Content="{DynamicResource Meeting.Delete}" Command="{Binding DeleteSelectedMeetingCommand}" IsEnabled="{Binding CanExport}"/>
                             </WrapPanel>
                         </StackPanel>
                         <StackPanel Grid.Row="1">

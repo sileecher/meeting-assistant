@@ -793,16 +793,45 @@ public partial class MainViewModel : ObservableObject
 
         var dlg = new SaveFileDialog
         {
-            FileName = $"{SanitizeFileName(meeting.Title)}_rapor.json",
+            FileName = ReportExporter.BuildSafeFileName(meeting.Title, meeting.MeetingDate, "json"),
             Filter = AppText.Get("Message139")
         };
         if (dlg.ShowDialog() != true || _loadedMeetingId != meeting.Id)
             return;
 
         var json = _exporter.BuildJson(meeting, _loadedReport, _loadedSpeakerRecords, _loadedSegments, isReportStale: IsReportStale);
-        File.WriteAllText(dlg.FileName, json);
+        File.WriteAllText(dlg.FileName, json, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         StatusText = AppText.Format("Message140", (Path.GetFileName(dlg.FileName)));
         AddLog(AppText.Format("Message141", (dlg.FileName)));
+    }
+
+    [RelayCommand]
+    private async Task RenameSelectedMeetingAsync(string? newTitle)
+    {
+        var meeting = SelectedMeeting;
+        if (meeting is null || string.IsNullOrWhiteSpace(newTitle))
+            return;
+        var trimmed = newTitle.Trim();
+        await _repository.RenameMeetingAsync(meeting.Id, trimmed);
+        meeting.Title = trimmed;
+        OnPropertyChanged(nameof(SelectedMeetingTitle));
+        HistoryView.Refresh();
+    }
+
+    [RelayCommand]
+    private async Task DeleteSelectedMeetingAsync()
+    {
+        var meeting = SelectedMeeting;
+        if (meeting is null || IsRecording)
+            return;
+        if (!ConfirmationDialog.Confirm(AppText.Format("Meeting.DeleteConfirm", meeting.Title), AppText.Get("Meeting.Delete")))
+            return;
+        _playbackService.Stop();
+        await _repository.DeleteMeetingAsync(meeting.Id, deleteRecordingDirectory: true);
+        Meetings.Remove(meeting);
+        SelectedMeeting = null;
+        Navigate("History");
+        StatusText = AppText.Format("Meeting.Deleted", meeting.Title);
     }
 
     [RelayCommand]

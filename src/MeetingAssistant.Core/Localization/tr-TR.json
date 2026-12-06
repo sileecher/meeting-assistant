@@ -391,5 +391,9 @@
   "Analysis.Model": "OpenAI analiz modeli",
   "Analysis.InputTokenLimit": "Giriş token bütçesi",
   "Analysis.OutputTokenLimit": "Çıkış token sınırı",
-  "Analysis.UsageSummary": "Toplam analiz: {0} deneme ({1} başarılı, {2} hatalı) | Giriş: {3} | Çıkış: {4} | Akıl yürütme: {5} | Tahmini maliyet: {6}"
+  "Analysis.UsageSummary": "Toplam analiz: {0} deneme ({1} başarılı, {2} hatalı) | Giriş: {3} | Çıkış: {4} | Akıl yürütme: {5} | Tahmini maliyet: {6}",
+  "Meeting.Rename": "Başlığı düzenle",
+  "Meeting.Delete": "Toplantıyı sil",
+  "Meeting.DeleteConfirm": "“{0}” toplantısı ve kayıtları kalıcı olarak silinsin mi?",
+  "Meeting.Deleted": "Toplantı silindi: {0}"
 }

@@ -391,5 +391,9 @@
   "Analysis.Model": "OpenAI analysis model",
   "Analysis.InputTokenLimit": "Input token budget",
   "Analysis.OutputTokenLimit": "Output token limit",
-  "Analysis.UsageSummary": "Total analysis: {0} attempts ({1} succeeded, {2} failed) | Input: {3} | Output: {4} | Reasoning: {5} | Est. cost: {6}"
+  "Analysis.UsageSummary": "Total analysis: {0} attempts ({1} succeeded, {2} failed) | Input: {3} | Output: {4} | Reasoning: {5} | Est. cost: {6}",
+  "Meeting.Rename": "Rename meeting",
+  "Meeting.Delete": "Delete meeting",
+  "Meeting.DeleteConfirm": "Permanently delete “{0}” and its recordings?",
+  "Meeting.Deleted": "Meeting deleted: {0}"
 }
