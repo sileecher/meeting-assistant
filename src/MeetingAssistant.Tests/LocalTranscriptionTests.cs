@@ -274,6 +274,28 @@ public sealed class LocalTranscriptionTests : IDisposable
         }
     }
 
+    [Fact]
+    public void SplitSpeechRegions_SeparatesMultiRegionAudioCapsAt28sAndSkipsSilence()
+    {
+        // Pure silence -> 0 regions
+        Assert.Empty(WhisperLocalProvider.SplitSpeechRegions(new float[16000 * 3]));
+
+        // Two 1s tone bursts separated by 1s silence -> 2 distinct monotonic regions
+        var twoRegions = new float[16000 * 3];
+        for (int i = 0; i < 16000; i++) twoRegions[i] = 0.25f * MathF.Sin(2 * MathF.PI * 440 * i / 16000f);
+        for (int i = 32000; i < 48000; i++) twoRegions[i] = 0.25f * MathF.Sin(2 * MathF.PI * 440 * i / 16000f);
+        var regions = WhisperLocalProvider.SplitSpeechRegions(twoRegions);
+        Assert.Equal(2, regions.Count);
+        Assert.True(regions[1].StartSample > regions[0].StartSample);
+
+        // Continuous 35s tone -> capped at 28s max per region (2 regions)
+        var longTone = new float[16000 * 35];
+        for (int i = 0; i < longTone.Length; i++) longTone[i] = 0.2f * MathF.Sin(2 * MathF.PI * 440 * i / 16000f);
+        var capped = WhisperLocalProvider.SplitSpeechRegions(longTone);
+        Assert.Equal(2, capped.Count);
+        Assert.All(capped, r => Assert.True(r.Length <= 16000 * 28));
+    }
+
     private sealed class CountingSyncContext : SynchronizationContext
     {
         public int Posts;

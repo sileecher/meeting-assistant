@@ -141,7 +141,8 @@ public sealed class SherpaOnnxDiarizer : ISpeakerDiarizer
         var targetFormat = new WaveFormat(RequiredSampleRate, 16, 1);
         using var resampler = new MediaFoundationResampler(reader, targetFormat) { ResamplerQuality = 30 };
         var buffer = new byte[16384];
-        var list = new List<float>(RequiredSampleRate * 16);
+        int initialCapacity = (int)Math.Clamp(Math.Ceiling(reader.TotalTime.TotalSeconds * RequiredSampleRate) + RequiredSampleRate, RequiredSampleRate * 16, 120_000_000);
+        var list = new List<float>(initialCapacity);
         int read;
         while ((read = resampler.Read(buffer, 0, buffer.Length)) > 0)
         {

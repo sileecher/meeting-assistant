@@ -63,6 +63,7 @@ public sealed class WasapiDualCaptureEngine : IAsyncDisposable
     private volatile bool _isRunning;
     private volatile bool _interrupted;
 
+    public static bool IsProcessLoopbackSupported => AppProcessEnumerator.IsProcessLoopbackSupportedOnCurrentOs();
     public bool IsRunning => _isRunning;
     public long ElapsedDurationMs => _isRunning ? (long)Stopwatch.GetElapsedTime(_sessionStartQpc).TotalMilliseconds : 0;
 

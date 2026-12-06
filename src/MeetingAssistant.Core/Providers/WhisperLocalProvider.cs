@@ -73,22 +73,124 @@ public sealed class WhisperLocalProvider : IAsyncSttProvider, IDisposable
                 await using var processor = builder.Build();
                 Stage(AppText.Format("Local.RuntimeUsed", ActualRuntime));
                 var tokens = new List<AsyncSttToken>();
-                await foreach (var segment in processor.ProcessAsync(samples, ct).ConfigureAwait(false))
+                long totalAudioMs = samples.LongLength * 1000 / 16000;
+
+                // In automatic language mode, whisper.cpp locks onto the first detected language across silence
+                // boundaries. Segmenting on >=400ms silence pauses lets each speech region detect its own language
+                // while preserving exact continuous timestamps and zero extra overhead for explicit tr/en modes.
+                var regions = options.Language == "auto"
+                    ? SplitSpeechRegions(samples, 16000)
+                    : new List<(int StartSample, int Length)> { (0, samples.Length) };
+
+                if (regions.Count == 0)
                 {
-                    if (string.IsNullOrWhiteSpace(segment.Text)) continue;
-                    long start = Math.Max(0, (long)segment.Start.TotalMilliseconds);
-                    long end = Math.Min(samples.LongLength * 1000 / 16000, (long)segment.End.TotalMilliseconds);
-                    if (end <= start) continue;
-                    var language = string.IsNullOrWhiteSpace(segment.Language)
-                        ? (options.Language == "auto" ? null : options.Language)
-                        : segment.Language;
-                    tokens.Add(new AsyncSttToken(segment.Text, start, end, null, language, segment.Probability));
+                    Stage(AppText.Get("Local.ManualSpeakers"));
+                    return new AsyncSttTranscriptResult("local", Array.Empty<AsyncSttToken>());
                 }
+
+                for (int r = 0; r < regions.Count; r++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var (startSample, length) = regions[r];
+                    long offsetMs = startSample * 1000L / 16000;
+                    var slice = (startSample == 0 && length == samples.Length)
+                        ? samples
+                        : samples.AsSpan(startSample, length).ToArray();
+
+                    await foreach (var segment in processor.ProcessAsync(slice, ct).ConfigureAwait(false))
+                    {
+                        if (string.IsNullOrWhiteSpace(segment.Text)) continue;
+                        long start = Math.Max(0, offsetMs + (long)segment.Start.TotalMilliseconds);
+                        long end = Math.Min(totalAudioMs, offsetMs + (long)segment.End.TotalMilliseconds);
+                        if (end <= start) continue;
+                        var language = string.IsNullOrWhiteSpace(segment.Language)
+                            ? (options.Language == "auto" ? null : options.Language)
+                            : segment.Language;
+                        tokens.Add(new AsyncSttToken(segment.Text, start, end, null, language, segment.Probability));
+                    }
+                    progress?.Report((r + 1) * 100 / regions.Count);
+                }
+
                 Stage(AppText.Get("Local.ManualSpeakers"));
                 return new AsyncSttTranscriptResult("local", tokens);
             }, ct).ConfigureAwait(false);
         }
         finally { _gate.Release(); }
+    }
+
+    /// <summary>
+    /// Splits 16kHz mono float audio into speech regions separated by >= 400ms of silence (RMS &lt; 0.005),
+    /// with 150ms edge padding and a 28s maximum region cap for Whisper's 30s context window.
+    /// </summary>
+    internal static List<(int StartSample, int Length)> SplitSpeechRegions(float[] samples, int sampleRate = 16000)
+    {
+        var regions = new List<(int StartSample, int Length)>();
+        if (samples.Length == 0) return regions;
+
+        int frameLen = sampleRate / 50; // 20ms (320 samples at 16kHz)
+        int minSilenceFrames = 20;      // 400ms
+        int padSamples = sampleRate * 150 / 1000; // 150ms
+        int maxRegionSamples = sampleRate * 28;   // 28s
+        const float speechRmsThreshold = 0.005f;
+
+        int frameCount = (samples.Length + frameLen - 1) / frameLen;
+        bool inSpeech = false;
+        int regionStartFrame = 0;
+        int lastSpeechFrame = 0;
+        int silenceRun = 0;
+
+        for (int f = 0; f < frameCount; f++)
+        {
+            int offset = f * frameLen;
+            int count = Math.Min(frameLen, samples.Length - offset);
+            double sumSq = 0;
+            for (int i = 0; i < count; i++)
+            {
+                float s = samples[offset + i];
+                sumSq += s * s;
+            }
+            float rms = (float)Math.Sqrt(sumSq / count);
+            bool isSpeech = rms >= speechRmsThreshold;
+
+            if (isSpeech)
+            {
+                if (!inSpeech)
+                {
+                    inSpeech = true;
+                    regionStartFrame = f;
+                }
+                lastSpeechFrame = f;
+                silenceRun = 0;
+            }
+            else if (inSpeech)
+            {
+                silenceRun++;
+                if (silenceRun >= minSilenceFrames)
+                {
+                    AddBoundedRegions(regions, regionStartFrame * frameLen, (lastSpeechFrame + 1) * frameLen, padSamples, maxRegionSamples, samples.Length);
+                    inSpeech = false;
+                    silenceRun = 0;
+                }
+            }
+        }
+
+        if (inSpeech)
+            AddBoundedRegions(regions, regionStartFrame * frameLen, (lastSpeechFrame + 1) * frameLen, padSamples, maxRegionSamples, samples.Length);
+
+        return regions;
+    }
+
+    private static void AddBoundedRegions(List<(int StartSample, int Length)> regions, int rawStart, int rawEnd, int pad, int maxLen, int totalLen)
+    {
+        int start = Math.Max(0, rawStart - pad);
+        int end = Math.Min(totalLen, rawEnd + pad);
+        while (end - start > maxLen)
+        {
+            regions.Add((start, maxLen));
+            start += maxLen;
+        }
+        if (end > start)
+            regions.Add((start, end - start));
     }
 
     internal static float[] ReadAudio(string path, TimeSpan limit, CancellationToken ct)
@@ -110,7 +212,8 @@ public sealed class WhisperLocalProvider : IAsyncSttProvider, IDisposable
         if (source.WaveFormat.Channels == 2) source = new StereoToMonoSampleProvider(source);
         if (source.WaveFormat.Channels != 1) throw new NotSupportedException(AppText.Get("Recording.Unsupported"));
         if (source.WaveFormat.SampleRate != 16000) source = new WdlResamplingSampleProvider(source, 16000);
-        var samples = new List<float>(); var buffer = new float[16000]; int read;
+        int initialCapacity = (int)Math.Clamp(Math.Ceiling(reader.TotalTime.TotalSeconds * 16000) + 16000, 16000, limit.TotalSeconds * 16000 + 16000);
+        var samples = new List<float>(initialCapacity); var buffer = new float[16000]; int read;
         while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
         {
             ct.ThrowIfCancellationRequested();
