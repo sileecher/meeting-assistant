@@ -1,5 +1,7 @@
 # UI verification checklist
 
+> Current verification (Sprint 3.1, 5 December 2026): Local-first migration on `speakers` above `73bc547`. Release build/publish pass; **192 Windows** and **99 portable** tests pass with zero failures/skips. Catalogs have **378** matching UTF-8 keys. Obsolete Soniox key, live-caption, floating-overlay, and hybrid-room controls are removed/collapsed; local model manager, device/language selectors, and manual per-segment speaker attribution controls are verified in offscreen STA tests. See [Sprint 3.1 implementation report](SPRINT_3_1_IMPLEMENTATION_REPORT.md).
+
 Evidence date: 5 December 2026. A checked automated item is not a claim of
 real-device or live-provider testing.
 
@@ -112,3 +114,39 @@ Actual foreground interaction remains pending a separately suitable test session
 - [x] Final review regression: microphone-only capture ignores a retained unavailable
   application selection and does not interrupt at the process-watch interval.
   This uses an injected microphone double, not physical device acceptance.
+
+## Sprint 3 transcript, speakers and playback
+
+- [x] ID-based speaker filter, clear filter, search and filler/exclusion controls are local.
+- [x] Expanded offscreen presentation test checks filtering and source-text preservation.
+- [x] Transcript clicks request the segment's bounded start/end interval.
+- [x] Transactional merge rejects self/missing/cross-meeting/filtered targets.
+- [x] Repository cancellation leaves relationships untouched; merge retains evidence IDs.
+- [x] Rename/exclude/restore/merge reload and report fingerprint changes are tested.
+- [x] Injected-output playback tests exercise seek clamps, pause/resume/stop,
+  completion, rapid commands, meeting-file switching and failed initialization cleanup.
+- [x] 39 current offscreen fixture PNGs, including bilingual dialogs, in
+  `artifacts/sprint-3/ui/`; no mouse/keyboard/focus automation was used.
+- [ ] Real microphone/application/dual recording and actual timestamp/channel alignment.
+- [ ] Audible play/pause/resume/stop/seek, bounded speaker sample and device loss.
+- [ ] Actual merge confirmation Cancel/Confirm and persistent restart.
+- [ ] Authorized paid TR/EN/mixed Soniox batch and optional live/translation/overlay.
+- [ ] Authorized explicit OpenAI evaluation and semantic review; report remains a draft.
+- [ ] Actual keyboard/screen reader/OS DPI and clean-machine distribution acceptance.
+
+Use the reproducible manual acceptance checklist in the Sprint 3 report; these
+unchecked operations were not performed on the user's active desktop.
+
+## Sprint 3.1 local-first UI and speaker attribution verification
+
+- [x] Obsolete `SonioxKeyBox`, `SonioxStatusLabel`, `UiSonioxV6`, live translation checkbox, floating caption button, active-page live-caption preview, and nonfunctional hybrid-room toggle removed or collapsed.
+- [x] `SettingsWindow` Transcription card exposes local Whisper model selector (`base`, `small`, `medium`), installation & storage MB status, explicit Download / Cancel / Delete buttons, download progress bar, processing device (`Automatic` / `CPU`), manual-speaker disclosure, and transcription language (`Automatic`, `Türkçe`, `English`).
+- [x] `SettingsWindow` AI Analysis card persists newly entered OpenAI key via CurrentUser DPAPI and preserves existing key when blank (verified in `PresentationIntegrationTests`).
+- [x] Meeting Detail header exposes **Transcribe locally / retry** (`TranscribeLocallyCommand`) alongside **Analysis / report**, and Processing card exposes **Cancel** (`CancelProcessingCommand`).
+- [x] Transcript tab places manual speaker input (`ManualSpeakerName`) and companion existing-speaker selector (`SelectedManualSpeaker`) in the header row while keeping `TranscriptList` directly inside star-sized `Grid.Row="1"` for full virtualization and scroll routing.
+- [x] Offscreen `PresentationIntegrationTests` verifies blank speaker-name warning, per-segment speaker assignment (`Selin`), preserved segment ID and spoken text, `IsReportStale == true`, retained saved report, and `0` external provider calls.
+- [x] All **378** `tr-TR` and `en-US` catalog keys, format placeholders, UTF-8 Turkish diacritics, and XAML/C# resource references verified with zero WPF data-binding errors.
+- [ ] Interactive desktop model download, progress bar, cancellation, and deletion confirmation walkthrough.
+- [ ] Interactive manual per-segment speaker attribution, speaker merge modal Cancel/Confirm, and restart review on physical monitor.
+- [ ] Physical WASAPI capture, audible playback/seek, OS-disconnected offline transcription walkthrough, authorized OpenAI report evaluation, keyboard/screen-reader/DPI audit, and clean-machine launch.
+*(Note: Historical Soniox live-caption/batch items in earlier sections above are retired/superseded by Sprint 3.1.)*

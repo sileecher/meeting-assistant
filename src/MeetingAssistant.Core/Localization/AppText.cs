@@ -41,7 +41,7 @@ public static class AppText
         {
             foreach (var pair in source.OrderByDescending(p => Regex.Replace(p.Value, @"\{\d+(?::[^}]+)?\}", "").Length))
             {
-                if (!pair.Key.StartsWith("Message", StringComparison.Ordinal) && !pair.Key.StartsWith("Recording.", StringComparison.Ordinal) && pair.Key is not ("LiveConnectionState" or "LiveConnectionError" or "SonioxError")) continue;
+                if (!pair.Key.StartsWith("Message", StringComparison.Ordinal) && !pair.Key.StartsWith("Recording.", StringComparison.Ordinal) && !pair.Key.StartsWith("Transcription.", StringComparison.Ordinal) && !pair.Key.StartsWith("Local.", StringComparison.Ordinal) && pair.Key is not ("LiveConnectionState" or "LiveConnectionError")) continue;
                 if (pair.Value == message) return Get(pair.Key);
                 if (!pair.Value.Contains('{')) continue;
                 int firstPlaceholder = pair.Value.IndexOf('{');
@@ -69,6 +69,10 @@ public static class AppText
                 {
                     var index = m.Groups[1].Value;
                     var captured = match.Groups["p" + index].Value;
+                    if (index == "0" && pair.Key is "Message040" or "Message041" or "Local.DownloadFailed")
+                        return TranslateVocabulary(captured, Turkish.Keys.Where(k =>
+                            (k.StartsWith("Local.", StringComparison.Ordinal) || k.StartsWith("Recording.", StringComparison.Ordinal) || k.StartsWith("Transcription.", StringComparison.Ordinal))
+                            && !Turkish[k].Contains('{')));
                     if (index == "0" && pair.Key is "Message021" or "Message022" or "Message025" or "Message044" or "LiveConnectionState" or "LiveConnectionError")
                         return TranslateVocabulary(captured, Enum.GetValues<Models.AudioChannelKind>().Select(c => "Channel" + c));
                     if (index == "1" && pair.Key == "LiveConnectionState")

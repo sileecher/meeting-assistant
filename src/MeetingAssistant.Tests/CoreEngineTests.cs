@@ -14,57 +14,6 @@ namespace MeetingAssistant.Tests;
 public sealed class CoreEngineTests
 {
     [Fact]
-    public void SonioxRealtime_ParseServerMessage_SeparatesProvisionalFinalTranslationAndEndpoint()
-    {
-        const string json = """
-        {
-          "tokens": [
-            { "text": "I'll send ", "is_final": true, "translation_status": "original", "language": "en", "speaker": "1", "start_ms": 100, "end_ms": 600 },
-            { "text": "Raporu ", "is_final": true, "translation_status": "translation", "language": "tr" },
-            { "text": "tomorrow", "is_final": false, "translation_status": "original", "language": "en", "speaker": "1" },
-            { "text": "<end>", "is_final": true }
-          ],
-          "finished": false
-        }
-        """;
-
-        var (batch, err) = SonioxRealtimeV6Client.ParseServerMessage(json, AudioChannelKind.RemoteLoopback);
-
-        Assert.Null(err);
-        Assert.NotNull(batch);
-        Assert.Equal(4, batch!.Tokens.Count);
-        Assert.True(batch.Tokens[0].IsFinal);
-        Assert.Equal(TranslationTokenStatus.Original, batch.Tokens[0].TranslationStatus);
-        Assert.Equal(TranslationTokenStatus.Translation, batch.Tokens[1].TranslationStatus);
-        Assert.False(batch.Tokens[2].IsFinal);
-        Assert.True(batch.Tokens[3].IsEndpoint);
-    }
-
-    [Fact]
-    public void SonioxRealtime_BuildConfigPayload_IncludesTwoWayTranslationAndStructuredContext()
-    {
-        var opts = new RealtimeSessionOptions
-        {
-            Channel = AudioChannelKind.RemoteLoopback,
-            EnableTwoWayTranslation = true,
-            LanguageA = "tr",
-            LanguageB = "en",
-            Glossary = new StructuredGlossary
-            {
-                Terms = new List<string> { "Ece", "PostgreSQL" },
-                General = new List<GlossaryGeneralItem> { new("domain", "Software") }
-            }
-        };
-
-        var json = SonioxRealtimeV6Client.BuildConfigPayload("test-key", opts);
-        using var doc = JsonDocument.Parse(json);
-
-        Assert.Equal("stt-rt-v6", doc.RootElement.GetProperty("model").GetString());
-        Assert.Equal("two_way", doc.RootElement.GetProperty("translation").GetProperty("type").GetString());
-        Assert.Equal(2, doc.RootElement.GetProperty("context").GetProperty("terms").GetArrayLength());
-    }
-
-    [Fact]
     public void TranscriptPostProcessor_FlagsShortSpeakersAndFillers_AndKeepsShortObjectionsInReport()
     {
         var settings = new AppSettings { MinSpeakerTotalSec = 8.0, MaxFillerDurationMs = 700, LocalUserDisplayName = "Ben" };
@@ -113,30 +62,27 @@ public sealed class CoreEngineTests
     }
 
     [Fact]
-    public void TranscriptPostProcessor_ConcatenatesSonioxSubwordsWithoutAddingSpaces()
+    public void TranscriptPostProcessor_ConcatenatesSubwordsWithoutAddingSpaces()
     {
-        const string json = """
-            {"text":"Hello. Görüşürüz.","tokens":[
-                {"text":"Hel","start_ms":10,"end_ms":90,"speaker":"1","language":"en"},
-                {"text":"lo","start_ms":110,"end_ms":160,"speaker":"1","language":"en"},
-                {"text":".","start_ms":160,"end_ms":160},
-                {"text":" Gör","start_ms":210,"end_ms":300,"speaker":"1","language":"tr"},
-                {"text":"üş","start_ms":300,"end_ms":400,"speaker":"1","language":"tr"},
-                {"text":"ürüz.","start_ms":400,"end_ms":550,"speaker":"1","language":"tr"}
-            ]}
-            """;
-        var response = SonioxAsyncV6Provider.ParseTranscriptPayload("test", json);
-        var transcript = new TranscriptPostProcessor(new AppSettings()).Process("m", new[]
+        var processor = new TranscriptPostProcessor(new AppSettings());
+        var tokens = new List<AsyncSttToken>
         {
-            new ChannelTokenStream(AudioChannelKind.Single, false, response.Tokens)
+            new(" Toplant", 0, 200, null, "tr", 0.95),
+            new("ıda", 200, 350, null, "tr", 0.95),
+            new(" karar", 350, 600, null, "tr", 0.95),
+            new(" alındı", 600, 900, null, "tr", 0.95),
+            new(".", 900, 950, null, "tr", 0.95)
+        };
+
+        var processed = processor.Process("subword-meeting", new[]
+        {
+            new ChannelTokenStream(AudioChannelKind.Single, IsSingleLocalUser: false, tokens)
         });
 
-        var segment = Assert.Single(transcript.Segments);
-        Assert.Equal(response.Text, segment.Text);
-        Assert.Equal(10, segment.StartMs);
-        Assert.Equal(550, segment.EndMs);
-        Assert.Contains("en", segment.LanguagesJson);
-        Assert.Contains("tr", segment.LanguagesJson);
+        var segment = Assert.Single(processed.Segments);
+        Assert.Equal("Toplantıda karar alındı.", segment.Text);
+        Assert.Equal(0, segment.StartMs);
+        Assert.Equal(950, segment.EndMs);
     }
 
     [Fact]

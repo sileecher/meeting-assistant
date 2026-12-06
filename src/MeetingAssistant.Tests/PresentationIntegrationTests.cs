@@ -57,7 +57,6 @@ public class PresentationIntegrationTests
         services.AddSingleton<ISecretStore>(new EmptySecrets());
         services.AddSingleton<IReportProvider>(providers);
         services.AddSingleton<IAsyncSttProvider>(providers);
-        services.AddSingleton<Func<IRealtimeTranslationProvider>>(_ => () => { providers.LiveCalls++; throw new InvalidOperationException("No live provider is allowed in fixture tests."); });
         services.AddSingleton<MainViewModel>();
         await using var provider = services.BuildServiceProvider();
         var repo = provider.GetRequiredService<IMeetingRepository>();
@@ -167,12 +166,11 @@ public class PresentationIntegrationTests
             foreach (var language in new[] { "en-US", "tr-TR" })
             {
                 vm.ApplicationLanguage = language;
-                var settingsWindow = new SettingsWindow(settings, new EmptySecrets(), provider.GetRequiredService<MeetingAssistant.Core.Audio.AudioDeviceWatcher>())
+                var settingsWindow = new SettingsWindow(settings, new EmptySecrets(), provider.GetRequiredService<MeetingAssistant.Core.Audio.AudioDeviceWatcher>(), provider.GetRequiredService<LocalModelManager>())
                     { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000 };
                 settingsWindow.Show();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Capture(settingsWindow, language + "-settings-dialog");
-                Assert.Equal("", ((System.Windows.Controls.PasswordBox)settingsWindow.FindName("SonioxKeyBox")).Password);
                 var microphone = (System.Windows.Controls.ComboBox)settingsWindow.FindName("MicComboBox");
                 if (microphone.SelectedItem is MeetingAssistant.Core.Audio.AudioInputDeviceInfo selectedMicrophone)
                     Assert.Contains(selectedMicrophone.Label, VisualTexts(settingsWindow));
@@ -230,6 +228,13 @@ public class PresentationIntegrationTests
             vm.OpenEvidenceCommand.Execute(new EvidenceCitation(id, segment.Text));
             Assert.Equal(0, vm.DetailTabIndex);
             var sp = Assert.Single(vm.ActiveSpeakers);
+            vm.TranscriptSpeakerFilter = sp;
+            Assert.Single(vm.Captions);
+            vm.TranscriptSpeakerFilter = new SpeakerItemViewModel(new SpeakerRecord { Id = "absent-filter", DisplayName = sp.DisplayName });
+            Assert.Empty(vm.Captions);
+            vm.ClearTranscriptSpeakerFilterCommand.Execute(null);
+            Assert.Single(vm.Captions);
+            Assert.Equal(segment.Text, Assert.Single((await repo.GetTranscriptAsync(meeting.Id)).Segments).Text);
             sp.DisplayName = "Deniz";
             await vm.SaveSpeakerNameCommand.ExecuteAsync(sp);
             Assert.Equal("Deniz", Assert.Single(await repo.GetSpeakersAsync(meeting.Id)).DisplayName);
@@ -237,6 +242,46 @@ public class PresentationIntegrationTests
             Assert.Single(vm.FilteredSpeakers);
             await vm.ToggleSpeakerInReportCommand.ExecuteAsync(Assert.Single(vm.FilteredSpeakers));
             Assert.Single(vm.ActiveSpeakers);
+
+            // Verify manual per-segment speaker attribution via ViewModel without external calls.
+            var preAssignTx = await repo.GetTranscriptAsync(meeting.Id);
+            var preAssignFp = provider.GetRequiredService<MeetingAssistant.Core.Pipeline.ReportValidator>()
+                .ComputeInputFingerprint(ReportGenerationRequest.FromTranscript(meeting, preAssignTx.Speakers, preAssignTx.Segments));
+            await repo.SaveReportAsync(new() { MeetingId = meeting.Id, Version = 2, InputFingerprint = preAssignFp, ReportJson = JsonSerializer.Serialize(report) });
+            vm.OpenMeetingCommand.Execute(meeting);
+            await WaitForAsync(() => !vm.IsDetailLoading && vm.HasReport && !vm.IsReportStale);
+            vm.WarningBanner = null;
+            vm.ManualSpeakerName = "   ";
+            await vm.AssignSegmentSpeakerCommand.ExecuteAsync(Assert.Single(vm.Captions));
+            Assert.NotNull(vm.WarningBanner);
+            Assert.False(vm.IsReportStale);
+            vm.WarningBanner = null;
+            vm.ManualSpeakerName = "Selin";
+            await vm.AssignSegmentSpeakerCommand.ExecuteAsync(Assert.Single(vm.Captions));
+            Assert.Equal("Selin", Assert.Single(vm.Captions).SpeakerName);
+            Assert.Equal(id, Assert.Single(vm.Captions).SegmentId);
+            Assert.Equal(segment.Text, Assert.Single(vm.Captions).OriginalText);
+            Assert.True(vm.IsReportStale);
+            Assert.True(vm.HasReport);
+            vm.SelectedManualSpeaker = Assert.Single(vm.ActiveSpeakers);
+            Assert.Equal("Selin", vm.ManualSpeakerName);
+
+            // Verify SettingsWindow persists OpenAI key and blank input preserves existing key.
+            var trackingSecrets = new TrackingSecrets();
+            var saveSettingsWindow = new SettingsWindow(settings, trackingSecrets, provider.GetRequiredService<MeetingAssistant.Core.Audio.AudioDeviceWatcher>(), provider.GetRequiredService<LocalModelManager>())
+                { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000 };
+            saveSettingsWindow.Show();
+            ((System.Windows.Controls.PasswordBox)saveSettingsWindow.FindName("OpenAiKeyBox")).Password = "  synthetic-ui-key  ";
+            typeof(SettingsWindow).GetMethod("OnSaveClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(saveSettingsWindow, new object[] { saveSettingsWindow, new RoutedEventArgs() });
+            Assert.Equal("synthetic-ui-key", trackingSecrets.Current.OpenAiApiKey);
+
+            var preserveSettingsWindow = new SettingsWindow(settings, trackingSecrets, provider.GetRequiredService<MeetingAssistant.Core.Audio.AudioDeviceWatcher>(), provider.GetRequiredService<LocalModelManager>())
+                { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000 };
+            preserveSettingsWindow.Show();
+            typeof(SettingsWindow).GetMethod("OnSaveClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(preserveSettingsWindow, new object[] { preserveSettingsWindow, new RoutedEventArgs() });
+            Assert.Equal("synthetic-ui-key", trackingSecrets.Current.OpenAiApiKey);
             vm.CurrentPage = "Detail";
             foreach (var tab in new[] { 0, 1, 2, 3 })
             {
@@ -374,8 +419,14 @@ public class PresentationIntegrationTests
 
     private sealed class EmptySecrets : ISecretStore
     {
-        public ApiSecrets Load() => new(null, null);
+        public ApiSecrets Load() => new(null);
         public void Save(ApiSecrets value) { }
+    }
+    private sealed class TrackingSecrets : ISecretStore
+    {
+        public ApiSecrets Current { get; private set; } = new(null);
+        public ApiSecrets Load() => Current;
+        public void Save(ApiSecrets value) => Current = value;
     }
     private sealed class NoNetworkProviders : IReportProvider, IAsyncSttProvider
     {
@@ -383,14 +434,9 @@ public class PresentationIntegrationTests
         public string ProviderName => "fixture";
         public int ReportCalls;
         public int TranscriptionCalls;
-        public int LiveCalls;
+        public int LiveCalls { get; } = 0;
         public Task<ReportGenerationResult> GenerateBilingualReportAsync(ReportGenerationRequest request, CancellationToken ct = default)
         { ReportCalls++; throw new InvalidOperationException("Unexpected report request."); }
-        public Task<string> UploadAudioAsync(string path, CancellationToken ct = default) { TranscriptionCalls++; throw new InvalidOperationException(); }
-        public Task<string> StartTranscriptionJobAsync(string id, AsyncSttOptions options, CancellationToken ct = default) { TranscriptionCalls++; throw new InvalidOperationException(); }
-        public Task<AsyncSttJobState> GetJobStatusAsync(string id, CancellationToken ct = default) { TranscriptionCalls++; throw new InvalidOperationException(); }
-        public Task<AsyncSttTranscriptResult> FetchTranscriptAsync(string id, CancellationToken ct = default) { TranscriptionCalls++; throw new InvalidOperationException(); }
-        public Task DeleteRemoteFileAsync(string id, CancellationToken ct = default) { TranscriptionCalls++; throw new InvalidOperationException(); }
-        public Task DeleteRemoteTranscriptionAsync(string id, CancellationToken ct = default) { TranscriptionCalls++; throw new InvalidOperationException(); }
+        public Task<AsyncSttTranscriptResult> TranscribeAsync(string path, AsyncSttOptions options, IProgress<int>? progress = null, CancellationToken ct = default) { TranscriptionCalls++; throw new InvalidOperationException(); }
     }
 }

@@ -1,5 +1,7 @@
 # Current State Audit
 
+> Current verification (Sprint 3.1, 5 December 2026): Local-first migration is integrated on `speakers` above pre-migration checkpoint `73bc547`. Active Soniox batch and live streaming providers are removed; `Whisper.net` `1.9.1` local CPU transcription, `LocalModelManager`, manual per-segment speaker attribution, and legacy migration pass **192 Windows** and **99 portable** tests, Release build/publish, and bounded real English/Turkish `base` CPU inference. Earlier Soniox-era sections below are retained as historical audit records and superseded by the Sprint 3.1 addendum at the end of this document. See [Sprint 3.1 implementation report](SPRINT_3_1_IMPLEMENTATION_REPORT.md).
+
 Baseline audit date: 5 December 2026. The Sprint 2 addendum below is the current
 implementation update; the earlier documentation-only scope/results are historical.
 
@@ -373,3 +375,49 @@ setup application target. The new synthetic process-watch regression passes;
 current native count is 58, portable remains 20. Final review/publication details,
 branch discrepancy, security scope and future Sprint 4A overlap are recorded in
 SPRINT_2_IMPLEMENTATION_REPORT.md. Hardware acceptance remains pending.
+
+## Sprint 3 current-state audit
+
+Starting branch `speakers`, HEAD `8c2237d97e5cf39b1f2b15d50dd4405f6c33c84278ccbf25814768efb5c790f6`.
+Initial local changes were only workspace-policy `.gitignore`/`.dockerignore`
+edits and new `AGENTS.md`; all were preserved. `git merge-base --is-ancestor`
+returned 0 for both `4128869` and `38cbf86`. No repeated merge was necessary.
+Remote `ls-remote --heads origin` advertised only main at HEAD; cached feature
+remote references were not taken as evidence of currently advertised branches.
+Three external worktree registrations point to missing directories; registrations
+and branches were left untouched. Sprint 5A points to common checkpoint `d82b511`,
+with no separate Sprint 5A report or completed changes found.
+
+Baseline: 148 Windows + 88 portable passing tests. Current: 187 + 98, zero
+failures/skips, SDK 10.0.404. Build has zero warnings/errors; locked portable restore
+and tests and framework-dependent Release publish pass. Thirty-nine offscreen
+fixture PNGs are in `artifacts/sprint-3/ui/`; they are not hardware/UI interaction
+acceptance. Localization is 373 matching nonempty keys per language. Original
+branding and embedded seven-frame icon regressions pass. Docker engine pipe is
+absent; Compose config passes. All actual provider API request counts are zero.
+
+Current risks: ambiguous non-idempotent submissions require provider reconciliation
+before local checkpoint repair; there is no automatic reconciliation UI. Untimed
+live tokens have no reliable duplicate identity and are preserved. No new live
+stream is created automatically after interruption. Optional text editing remains
+deferred. Real recording, audible output, provider quality/model-account access,
+manual merge dialog and clean-machine distribution remain unverified.
+Historical automatic-analysis and unlimited live-reconnect descriptions above are
+superseded. Explicit analysis and local-only recovery safeguards remain enforced.
+
+## Sprint 3.1 local-first migration audit (current)
+
+Starting branch `speakers`, pre-migration checkpoint `73bc5478f3338c12f2bba9c48c7259cd37da3c6b40d47297ee5b8268ee3df561`.
+Three prunable external worktree registrations and their branches remain preserved untouched per `AGENTS.md`.
+
+### Active stack changes
+
+- **Removed:** `SonioxAsyncV6Provider`, `SonioxRealtimeV6Client`, `IRealtimeTranslationProvider`, `LiveSessionCoordinator`, `SONIOX_API_KEY` environment fallback, `SonioxApiBaseUrl` / `SonioxRealtimeEndpoint` settings, `SonioxKeyBox` UI, live-caption / floating-caption / hybrid-room UI controls, and 26 cloud-specific HTTP/WebSocket test executions.
+- **Added / Updated:** `WhisperLocalProvider` (`Whisper.net` `1.9.1` + `Whisper.net.Runtime` `1.9.1` `win-x64` CPU baseline), `LocalModelManager` (`base`/`small`/`medium` pinned to `ggerganov/whisper.cpp` rev `5359861c739e955e79d9a303bcbc70fb988958b1` with SHA-256 verification), `LocalRuntime` (disables Vulkan after `0xC0000005` native crash on `AMD Ryzen 7 5700U` iGPU), `SqliteMeetingRepository.AssignSegmentSpeakerAsync` + `MainViewModel.AssignSegmentSpeakerCommand` (manual per-segment speaker attribution), targeted `DpapiSecretStore` migration removing `"SonioxApiKey"` without reading its value, restored `SettingsWindow` OpenAI secret persistence, virtualized `TranscriptList` layout fix, and durable per-channel `stt_track_results` reuse.
+
+### Current verification and open boundaries
+
+- **SDK & Build:** `.NET 10.0.404` (`%LOCALAPPDATA%\MeetingAssistant\dotnet\dotnet.exe`), Release build `0` warnings / `0` errors, `win-x64` framework-dependent publish verified (`whisper.dll`, `ggml-cpu-whisper.dll`, `ggml-base-whisper.dll`, `ggml-whisper.dll` bundled; native PE imports require Visual C++ 2015–2022 Redistributable x64 including `VCOMP140.DLL`).
+- **Automated Tests:** **192 Windows** and **99 portable** executions pass (`0` failed, `0` skipped; 99 shared cases). Localization parity is **378** UTF-8 keys per language with zero mojibake or Soniox strings.
+- **Real Local CPU Inference:** Executed via `tools/InferenceAcceptance` (`2` threads) with `ggml-base.bin` on English `jfk.wav` (`11.0s` in `3.92s`–`4.76s`, RTF `0.36`–`0.43`, ~`377 MiB` peak WS) and CC0 Turkish `tr-tesekkur-ederim-riff.wav` (`" Teşekkür ederim."` in `tr` [`3.33s`] and `auto` [`6.17s`] modes) with `0` HTTP requests and `0` `.NET System.Net` starts.
+- **Remaining Blockers:** Automatic local speaker diarization (`NOT IMPLEMENTED`, Sprint 3.2), GPU acceleration (`BLOCKED` by `0xC0000005`), `small`-model/long-meeting benchmarks (Sprint 3.2), persistent AI policy/usage settings (Sprint 4B), physical WASAPI capture & audible playback, authorized live OpenAI evaluation, Linux Docker daemon pipe, and clean-machine Windows certification (Sprint 6).

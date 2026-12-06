@@ -24,8 +24,9 @@ suite to check it against the real Core assembly.
 | Portable project restore/build | Supported | Configured; actual engine run pending |
 | Models, locale parity, transcript post-processing | Supported | Included in portable suite |
 | Report grounding/JSON/Markdown and SQLite fixture | Supported | Included in portable suite |
-| Token calculations | No implementation yet | No invented token calculator/test; Sprint 4 remains open |
-| Live Soniox/OpenAI requests | Separate authorized opt-in verification | No provider implementations, keys or runtime network in this service |
+| Token calculations | Integrated Sprint 4A `TokenBudget` | Included in portable suite (`AiOptimizationTests`, 68 cases) |
+| Whisper.NET native CPU inference & GGML weights | Supported (`win-x64` native DLLs + `%LOCALAPPDATA%\MeetingAssistant\models`) | Excluded (`Whisper.net.Runtime` & `models/*.bin` never enter portable image) |
+| Live OpenAI requests | Separate authorized opt-in verification | No provider implementations, keys or runtime network in this service |
 
 ## Image and dependency policy
 
@@ -123,3 +124,9 @@ executions pass on the Windows host with locked restore. Compose config still
 passes; Docker version still fails server access at dockerDesktopLinuxEngine.
 No image was built or run, no engine was started, and Linux runtime evidence stays
 pending. Existing Dockerfile, pinned digest and isolation controls are preserved.
+
+## Sprint 3.1 local-first portable update
+
+- `.dockerignore` keeps its default-deny allowlist (excluding `.worktrees/`, `.tmp/`, and `artifacts/`) and explicitly blocks local model artifacts (`**/models/`, `**/*.bin`, `**/*.onnx`, `**/*.download`). Native `Whisper.net.Runtime`, `WhisperLocalProvider`, `LocalModelManager`, WPF, WASAPI, Media Foundation, and DPAPI remain excluded from the Linux portable container.
+- `compose.yaml` removes the obsolete `SONIOX_API_KEY` environment entry while retaining `network_mode: none`, `read_only: true`, non-root `1654:1654`, dropped capabilities, and CPU/memory/PID limits.
+- `MeetingAssistant.Portable.Tests` links the updated `IAsyncSttProvider`, `MeetingRepository` (including `AssignSegmentSpeakerAsync`), `TranscriptPostProcessor`, `AppText`, `tr-TR.json` / `en-US.json`, and Sprint 4A `Analysis` sources. Locked host restore and **99 portable tests** pass on `.NET 10.0.404`; `docker compose -p meeting-assistant-dev config --quiet` validates cleanly, while actual container execution remains **BLOCKED** because `dockerDesktopLinuxEngine` is not running on the active host.

@@ -17,5 +17,4 @@ services:
     mem_limit: 768m
     pids_limit: 128
     environment:
-      SONIOX_API_KEY: ""
       OPENAI_API_KEY: ""

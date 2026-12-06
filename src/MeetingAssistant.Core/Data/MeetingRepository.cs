@@ -10,6 +10,7 @@ public sealed record MeetingTranscript(IReadOnlyList<SpeakerRecord> Speakers, IR
 
 public interface IMeetingRepository
 {
+    Task AssignSegmentSpeakerAsync(string meetingId, long segmentId, string displayName, CancellationToken ct = default);
     Task InitializeAsync(CancellationToken ct = default);
     Task UpsertMeetingAsync(MeetingRecord meeting, CancellationToken ct = default);
     Task UpdateMeetingStatusAsync(string meetingId, MeetingStatus status, string? errorMessage = null, CancellationToken ct = default);
@@ -50,6 +51,50 @@ public interface IMeetingRepository
 /// </summary>
 public sealed class SqliteMeetingRepository : IMeetingRepository
 {
+    /// <summary>Manual attribution keeps segment/evidence IDs, text, exclusions and reports intact.</summary>
+    public async Task AssignSegmentSpeakerAsync(string meetingId, long segmentId, string displayName, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(displayName)) throw new ArgumentException(AppText.Get("Local.SpeakerName"));
+        displayName = displayName.Trim();
+        if (displayName.Length > 120) throw new ArgumentException(AppText.Get("Local.SpeakerName"));
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await using var lookup = conn.CreateCommand(); lookup.Transaction = tx;
+        lookup.CommandText = $"""
+            SELECT s.source_channel FROM transcript_segments t
+            JOIN speakers s ON s.id = t.speaker_id JOIN meetings ON meetings.id = t.meeting_id
+            WHERE t.id = $sid AND t.meeting_id = $mid AND t.source_mode = {CanonicalSource};
+            """;
+        lookup.Parameters.AddWithValue("$sid", segmentId); lookup.Parameters.AddWithValue("$mid", meetingId);
+        var channel = await lookup.ExecuteScalarAsync(ct).ConfigureAwait(false) as string
+            ?? throw new InvalidOperationException(AppText.Get("Local.SpeakerName"));
+        await using var find = conn.CreateCommand(); find.Transaction = tx;
+        find.CommandText = "SELECT id FROM speakers WHERE meeting_id = $mid AND display_name = $name AND source_channel = $channel AND merged_into_speaker_id IS NULL LIMIT 1;";
+        find.Parameters.AddWithValue("$mid", meetingId); find.Parameters.AddWithValue("$name", displayName); find.Parameters.AddWithValue("$channel", channel);
+        var speakerId = await find.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+        if (speakerId is null)
+        {
+            speakerId = Guid.NewGuid().ToString("N");
+            await UpsertSpeakerInternalAsync(conn, tx, new SpeakerRecord { Id = speakerId, MeetingId = meetingId,
+                SourceChannel = Enum.Parse<AudioChannelKind>(channel), RawLabel = "manual_" + speakerId,
+                DisplayName = displayName, NeedsReview = false }, ct).ConfigureAwait(false);
+        }
+        await using var update = conn.CreateCommand(); update.Transaction = tx;
+        update.CommandText = "UPDATE transcript_segments SET speaker_id = $speaker WHERE id = $sid AND meeting_id = $mid;";
+        update.Parameters.AddWithValue("$speaker", speakerId); update.Parameters.AddWithValue("$sid", segmentId); update.Parameters.AddWithValue("$mid", meetingId);
+        await update.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await using var stats = conn.CreateCommand(); stats.Transaction = tx;
+        stats.CommandText = """
+            UPDATE speakers SET
+              total_duration_ms = COALESCE((SELECT SUM(MAX(0, end_ms-start_ms)) FROM transcript_segments WHERE speaker_id = speakers.id AND is_filler = 0 AND source_mode = (SELECT COALESCE(transcript_source, 'Realtime') FROM meetings WHERE id = $mid)),0),
+              segment_count = (SELECT COUNT(*) FROM transcript_segments WHERE speaker_id = speakers.id AND is_filler = 0 AND source_mode = (SELECT COALESCE(transcript_source, 'Realtime') FROM meetings WHERE id = $mid)),
+              sample_start_ms = COALESCE((SELECT start_ms FROM transcript_segments WHERE speaker_id = speakers.id AND is_filler = 0 AND source_mode = (SELECT COALESCE(transcript_source, 'Realtime') FROM meetings WHERE id = $mid) ORDER BY start_ms, seq_no LIMIT 1),0),
+              sample_end_ms = COALESCE((SELECT MIN(end_ms, start_ms + 5000) FROM transcript_segments WHERE speaker_id = speakers.id AND is_filler = 0 AND source_mode = (SELECT COALESCE(transcript_source, 'Realtime') FROM meetings WHERE id = $mid) ORDER BY start_ms, seq_no LIMIT 1),0)
+            WHERE meeting_id = $mid;
+            """;
+        stats.Parameters.AddWithValue("$mid", meetingId); await stats.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
     private const string CanonicalSource = "COALESCE(meetings.transcript_source, 'Realtime')";
     private readonly string _connectionString;
     private readonly string _dbPath;
@@ -646,7 +691,7 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
     public async Task MergeSpeakerAsync(string sourceSpeakerId, string targetSpeakerId, CancellationToken ct = default)
     {
         if (sourceSpeakerId == targetSpeakerId)
-            return;
+            throw new InvalidOperationException(AppText.Get("Message030"));
 
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);

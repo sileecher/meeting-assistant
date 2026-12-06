@@ -1,4 +1,5 @@
 using System.Text;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using MeetingAssistant.Core.Config;
@@ -51,7 +52,7 @@ public sealed class TranscriptPostProcessor
         var speakersByKey = new Dictionary<string, SpeakerRecord>(StringComparer.Ordinal);
         var allSegments = new List<TranscriptSegment>();
 
-        foreach (var stream in channelStreams)
+        foreach (var stream in channelStreams.OrderBy(s => s.Channel))
         {
             var rawBlocks = GroupTokensIntoSegments(meetingId, stream, speakersByKey);
             allSegments.AddRange(rawBlocks);
@@ -140,7 +141,8 @@ public sealed class TranscriptPostProcessor
             {
                 spk = new SpeakerRecord
                 {
-                    Id = Guid.NewGuid().ToString("N"),
+                    Id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                        JsonSerializer.Serialize(new[] { meetingId, spkKey })))).ToLowerInvariant(),
                     MeetingId = meetingId,
                     SourceChannel = stream.Channel,
                     RawLabel = rawLabel,
@@ -174,8 +176,15 @@ public sealed class TranscriptPostProcessor
             langCounts.Clear();
         }
 
-        foreach (var tok in stream.Tokens)
+        var seen = new HashSet<AsyncSttToken>();
+        foreach (var tok in stream.Tokens
+            .Select(t => t with { StartMs = Math.Max(0, t.StartMs), EndMs = Math.Max(Math.Max(0, t.StartMs), t.EndMs) })
+            .OrderBy(t => t.StartMs).ThenBy(t => t.EndMs))
         {
+            // Do not deduplicate untimed punctuation/whitespace: repeated subwords
+            // with no timing can be meaningful. Exact timed repeats are safe to drop.
+            if (tok.EndMs > tok.StartMs && !seen.Add(tok))
+                continue;
             string inheritedSpeaker = tok.StartMs - segEndMs < SentencePauseSplitMs ? currentRawSpeaker ?? "unknown" : "unknown";
             var tokSpeaker = stream.IsSingleLocalUser ? "local_user" : string.IsNullOrWhiteSpace(tok.Speaker) ? inheritedSpeaker : tok.Speaker;
 
@@ -204,7 +213,7 @@ public sealed class TranscriptPostProcessor
                 }
             }
 
-            // Soniox returns subwords and whitespace in the text itself.
+            // Preserve source whitespace and subwords.
             sb.Append(tok.Text);
             segEndMs = Math.Max(segEndMs, tok.EndMs);
 

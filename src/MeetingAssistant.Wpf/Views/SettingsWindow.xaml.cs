@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Media;
 using MeetingAssistant.Core.Audio;
 using MeetingAssistant.Core.Config;
+using MeetingAssistant.Core.Providers;
 
 namespace MeetingAssistant.Wpf.Views;
 
@@ -10,19 +11,27 @@ public partial class SettingsWindow : Window
     private readonly AppSettings _settings;
     private readonly ISecretStore _secretStore;
     private readonly ApiSecrets _existingSecrets;
+    private readonly LocalModelManager _models;
+    private CancellationTokenSource? _download;
 
-    public SettingsWindow(AppSettings settings, ISecretStore secretStore, AudioDeviceWatcher deviceWatcher)
+    public SettingsWindow(AppSettings settings, ISecretStore secretStore, AudioDeviceWatcher deviceWatcher, LocalModelManager models)
     {
         InitializeComponent();
         MaxHeight = SystemParameters.WorkArea.Height;
         MaxWidth = SystemParameters.WorkArea.Width;
         _settings = settings;
+        _models = models;
+        ModelCombo.ItemsSource = LocalModelManager.Catalog;
+        ModelCombo.SelectedItem = LocalModelManager.Catalog.FirstOrDefault(m => m.Id == settings.LocalModelId)
+            ?? LocalModelManager.Catalog.FirstOrDefault(m => m.Id == "small")
+            ?? LocalModelManager.Catalog[0];
+        RuntimeCombo.SelectedIndex = settings.LocalRuntime == "cpu" ? 1 : 0;
+        RefreshModelStatus();
         _secretStore = secretStore;
         _existingSecrets = secretStore.Load();
         AiProviderLabel.Text = AppText.Format("Message202", (_settings.OpenAiReportModel));
         StoragePathLabel.Text = _settings.RecordingsDirectory;
 
-        SetKeyStatus(SonioxStatusLabel, !string.IsNullOrWhiteSpace(_existingSecrets.SonioxApiKey));
         SetKeyStatus(OpenAiStatusLabel, !string.IsNullOrWhiteSpace(_existingSecrets.OpenAiApiKey));
 
         var devices = deviceWatcher.GetCaptureDevices();
@@ -32,7 +41,7 @@ public partial class SettingsWindow : Window
             ?? devices.FirstOrDefault();
 
         LocalNameBox.Text = _settings.LocalUserDisplayName;
-        PrefLangCombo.SelectedIndex = string.Equals(_settings.PreferredLanguage, "en", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        PrefLangCombo.SelectedIndex = _settings.PreferredLanguage == "en" ? 2 : _settings.PreferredLanguage == "tr" ? 1 : 0;
 
         MinSpkSlider.Value = Math.Clamp(_settings.MinSpeakerTotalSec, 5, 15);
         MaxMinSlider.Value = Math.Clamp(_settings.MaxMeetingMinutes, 15, 120);
@@ -48,15 +57,16 @@ public partial class SettingsWindow : Window
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         AiProviderLabel.Text = AppText.Format("Message202", _settings.OpenAiReportModel);
-        SetKeyStatus(SonioxStatusLabel, !string.IsNullOrWhiteSpace(_existingSecrets.SonioxApiKey));
         SetKeyStatus(OpenAiStatusLabel, !string.IsNullOrWhiteSpace(_existingSecrets.OpenAiApiKey));
         MinSpkValueText.Text = AppText.Format("Message203", MinSpkSlider.Value);
         MaxMinValueText.Text = AppText.Format("Message204", MaxMinSlider.Value);
         MicComboBox.Items.Refresh();
+        RefreshModelStatus();
     }
 
     protected override void OnClosed(EventArgs e)
     {
+        _download?.Cancel();
         Presentation.LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
         base.OnClosed(e);
     }
@@ -81,15 +91,16 @@ public partial class SettingsWindow : Window
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
-        var newSoniox = string.IsNullOrWhiteSpace(SonioxKeyBox.Password) ? _existingSecrets.SonioxApiKey : SonioxKeyBox.Password.Trim();
         var newOpenAi = string.IsNullOrWhiteSpace(OpenAiKeyBox.Password) ? _existingSecrets.OpenAiApiKey : OpenAiKeyBox.Password.Trim();
-        _secretStore.Save(new ApiSecrets(newSoniox, newOpenAi));
+        _secretStore.Save(new ApiSecrets(newOpenAi));
 
         if (MicComboBox.SelectedItem is AudioInputDeviceInfo mic)
             _settings.SelectedMicrophoneDeviceId = mic.DeviceId;
 
         _settings.LocalUserDisplayName = string.IsNullOrWhiteSpace(LocalNameBox.Text) ? "Ben" : LocalNameBox.Text.Trim();
-        _settings.PreferredLanguage = PrefLangCombo.SelectedIndex == 1 ? "en" : "tr";
+        if (ModelCombo.SelectedItem is LocalModel model) _settings.LocalModelId = model.Id;
+        _settings.LocalRuntime = RuntimeCombo.SelectedIndex == 1 ? "cpu" : "auto";
+        _settings.PreferredLanguage = PrefLangCombo.SelectedIndex == 2 ? "en" : PrefLangCombo.SelectedIndex == 1 ? "tr" : "auto";
         _settings.MinSpeakerTotalSec = MinSpkSlider.Value;
         _settings.MaxMeetingMinutes = (int)MaxMinSlider.Value;
         _settings.EnableLiveMicVadGate = LiveVadCheck.IsChecked == true;
@@ -97,13 +108,46 @@ public partial class SettingsWindow : Window
         _settings.AutoGenerateReport = AutoReportCheck.IsChecked == true;
         _settings.Save();
 
-        DialogResult = true;
+        if (System.Windows.Interop.ComponentDispatcher.IsThreadModal)
+            DialogResult = true;
         Close();
     }
 
     private void OnCancelClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
+        if (System.Windows.Interop.ComponentDispatcher.IsThreadModal)
+            DialogResult = false;
         Close();
+    }
+
+    private void OnModelChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => RefreshModelStatus();
+    private void RefreshModelStatus()
+    {
+        if (_models is null || ModelCombo.SelectedItem is not LocalModel model) return;
+        ModelStatus.Text = AppText.Format(_models.IsInstalled(model) ? "Local.Installed" : "Local.NotInstalled", _models.StorageBytes / 1_000_000);
+    }
+    private async void OnDownloadModel(object sender, RoutedEventArgs e)
+    {
+        if (_download is not null || ModelCombo.SelectedItem is not LocalModel model) return;
+        _download = new CancellationTokenSource();
+        DownloadButton.IsEnabled = false; ModelCombo.IsEnabled = false;
+        try
+        {
+            ModelStatus.Text = AppText.Get("Local.Downloading");
+            await _models.DownloadAsync(model, new Progress<int>(p => ModelProgress.Value = p), _download.Token);
+            await _models.RequireReadyAsync(model, _download.Token);
+            RefreshModelStatus();
+        }
+        catch (OperationCanceledException) { ModelStatus.Text = AppText.Get("Local.DownloadCancelled"); }
+        catch (Exception ex) { ModelStatus.Text = AppText.Format("Local.DownloadFailed", ex.Message); }
+        finally { _download.Dispose(); _download = null; DownloadButton.IsEnabled = true; ModelCombo.IsEnabled = true; }
+    }
+    private void OnCancelDownload(object sender, RoutedEventArgs e) => _download?.Cancel();
+    private async void OnDeleteModel(object sender, RoutedEventArgs e)
+    {
+        if (_download is not null || ModelCombo.SelectedItem is not LocalModel model) return;
+        if (!ConfirmationDialog.Confirm(AppText.Get("Local.DeleteConfirm"), AppText.Get("Local.Model"))) return;
+        try { await _models.DeleteAsync(model, true); RefreshModelStatus(); }
+        catch (Exception ex) { ModelStatus.Text = AppText.Format("Local.DownloadFailed", ex.Message); }
     }
 }

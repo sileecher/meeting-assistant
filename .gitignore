@@ -34,9 +34,17 @@ transcripts/
 *.flac
 
 # Temporary files and build/test outputs
+/.worktrees/
+/.tmp/
 *.tmp
 *.temp
 *.log
 TestResults/
 artifacts/
 publish/
+
+# Local inference weights and native development downloads
+models/
+*.bin
+*.onnx
+*.download

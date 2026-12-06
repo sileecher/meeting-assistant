@@ -19,7 +19,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ISecretStore, DpapiSecretStore>();
         services.AddSingleton<IMeetingRepository, SqliteMeetingRepository>();
 
-        // HTTP client shared by Soniox Async & OpenAI GPT-5.4 mini adapters
+        // Explicit model retrieval and explicitly authorized OpenAI analysis only.
         services.AddSingleton(_ => new HttpClient { Timeout = TimeSpan.FromMinutes(10) });
 
         // Audio / WASAPI engine services
@@ -31,16 +31,13 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<AudioPlaybackService>();
 
         // AI Provider adapters
-        services.AddTransient<SonioxRealtimeV6Client>();
-        services.AddSingleton<Func<IRealtimeTranslationProvider>>(sp =>
-            () => sp.GetRequiredService<SonioxRealtimeV6Client>());
-        services.AddSingleton<IAsyncSttProvider, SonioxAsyncV6Provider>();
+        services.AddSingleton<LocalModelManager>();
+        services.AddSingleton<IAsyncSttProvider, WhisperLocalProvider>();
         services.AddSingleton<IReportProvider, OpenAiGpt54MiniProvider>();
 
         // Pipeline engines & exporter
         services.AddSingleton<TranscriptPostProcessor>();
         services.AddSingleton<ReportValidator>();
-        services.AddSingleton<LiveSessionCoordinator>();
         services.AddSingleton<JobOrchestrator>();
         services.AddSingleton<ReportExporter>();
 

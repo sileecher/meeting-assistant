@@ -43,6 +43,7 @@
                 <WrapPanel>
                     <Button Content="{Binding TimestampText}" Command="{Binding DataContext.PlaySegmentCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" ToolTip="{DynamicResource UiBuSatrdanDinle}"/>
                     <TextBlock Text="{Binding SpeakerName}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,8"/>
+                    <Button Content="{DynamicResource Local.AssignSpeaker}" Command="{Binding DataContext.AssignSegmentSpeakerCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
                     <TextBlock Text="{Binding OriginalLanguage}" Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
                     <Button Content="{Binding ReportActionLabel}" IsEnabled="{Binding CanChangeReportInclusion}" Command="{Binding DataContext.ToggleSegmentInReportCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
                 </WrapPanel>
@@ -319,8 +320,8 @@
                                             <StackPanel Margin="0,12">
                                                 <TextBlock Text="{DynamicResource UiSozlukTerimleriVirgulleAyrn}"/>
                                                 <TextBox Text="{Binding GlossaryTermsText, UpdateSourceTrigger=PropertyChanged}"/>
-                                                <CheckBox Content="{DynamicResource UiCanlCeviriVeAltyaz}" IsChecked="{Binding LiveTranslationEnabled}"/>
-                                                <CheckBox Content="{DynamicResource UiHibritOdaMikrofonuBirdenFazlaKisiKullanyor}" IsChecked="{Binding LocalMultiSpeaker}"/>
+                                                <TextBlock Text="{DynamicResource Local.ManualSpeakers}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                                <CheckBox Visibility="Collapsed" Content="{DynamicResource UiHibritOdaMikrofonuBirdenFazlaKisiKullanyor}" IsChecked="{Binding LocalMultiSpeaker}"/>
                                             </StackPanel>
                                         </Expander>
                                         <TextBlock Text="{DynamicResource UiKaydaBaslamadanOnceTumKatlmclarnOnaynAlnTranskripsiyonIcinSesSon}" Style="{StaticResource SecondaryText}" Margin="0,12"/>
@@ -353,16 +354,10 @@
                                     <TextBlock Text="{Binding RemoteBytesText}" Style="{StaticResource SecondaryText}"/>
                                     <WrapPanel Margin="0,24,0,0">
                                         <Button Content="{DynamicResource UiToplantyBitir}" Command="{Binding StopCaptureCommand}" Style="{StaticResource DestructiveButton}" IsEnabled="{Binding HasRecordingSession}"/>
-                                        <Button Content="{DynamicResource UiYuzenAltyaz}" Command="{Binding ToggleFloatingOverlayCommand}" IsEnabled="{Binding LiveTranslationEnabled}"/>
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
-                            <TextBlock Text="{DynamicResource UiCanlTranskript}" Style="{StaticResource SectionHeading}"/>
-                            <TextBlock Text="{DynamicResource UiCanlCeviriAcksaKonusmalarBuradaGorunurNihaiTranskriptKayttanSonr}" Style="{StaticResource SecondaryText}"/>
-                            <ItemsControl ItemsSource="{Binding Captions}" ItemTemplate="{StaticResource CaptionRow}"/>
-                            <TextBlock Text="{Binding DraftSpeaker}" Style="{StaticResource SecondaryText}"/>
-                            <TextBlock Text="{Binding DraftOriginalText}" FontStyle="Italic"/>
-                            <TextBlock Text="{Binding DraftTranslatedText}" Foreground="{StaticResource AccentBlue}"/>
+                            <TextBlock Text="{DynamicResource Recording.ProviderPolicy}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,12,0,0"/>
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>
@@ -411,6 +406,7 @@
                                 <TextBlock Text="{Binding SelectedStatusText}" Style="{StaticResource StatusBadge}"/>
                             </WrapPanel>
                             <WrapPanel Margin="0,16,0,0">
+                                <Button Content="{DynamicResource Local.Transcribe}" Command="{Binding TranscribeLocallyCommand}" IsEnabled="{Binding CanAnalyze}"/>
                                 <Button Content="{DynamicResource UiAnalizRapor}" Command="{Binding RunOrRefreshAnalysisCommand}" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding CanAnalyze}"/>
                                 <Button Content="{DynamicResource UiMarkdown}" Command="{Binding ExportMarkdownCommand}" IsEnabled="{Binding CanExport}"/>
                                 <Button Content="JSON" Command="{Binding ExportJsonCommand}" IsEnabled="{Binding CanExport}"/>
@@ -424,6 +420,7 @@
                                     <TextBlock Text="{Binding SelectedStatusText}" Style="{StaticResource CardHeading}"/>
                                     <ProgressBar Style="{StaticResource LoadingState}"/>
                                     <TextBlock Text="{Binding ProcessingMessage}" Style="{StaticResource SecondaryText}"/>
+                                    <Button Content="{DynamicResource UiIptal}" Command="{Binding CancelProcessingCommand}"/>
                                 </StackPanel>
                             </Border>
                             <TextBlock Text="{Binding SelectedMeeting.ErrorMessage, Converter={StaticResource Ui}, ConverterParameter=Message}" Foreground="{StaticResource AccentRed}" Margin="0,4"/>
@@ -438,10 +435,23 @@
                                     <StackPanel>
                                         <TextBlock Text="{DynamicResource UiTranskriptteAra}"/>
                                         <TextBox Text="{Binding TranscriptSearchQuery, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{DynamicResource UiTranskriptteAra}"/>
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Content="{DynamicResource UiAllTranscriptSpeakers}" Command="{Binding ClearTranscriptSpeakerFilterCommand}"/>
+                                            <ComboBox ItemsSource="{Binding TranscriptSpeakers}" SelectedItem="{Binding TranscriptSpeakerFilter}" DisplayMemberPath="DisplayName" AutomationProperties.Name="{DynamicResource UiTranscriptSpeakerFilter}"/>
+                                        </DockPanel>
                                         <WrapPanel>
                                             <CheckBox Content="{DynamicResource UiDolguSozleriGizle}" IsChecked="{Binding HideFillers}"/>
                                             <CheckBox Content="{DynamicResource UiRaporDsKonusmalarGizle}" IsChecked="{Binding HideExcludedSpeech}"/>
                                         </WrapPanel>
+                                        <TextBlock Text="{DynamicResource Local.SpeakerName}" Margin="0,4,0,0"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="220"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox Text="{Binding ManualSpeakerName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{DynamicResource Local.SpeakerName}" Margin="0,0,8,8"/>
+                                            <ComboBox Grid.Column="1" ItemsSource="{Binding TranscriptSpeakers}" SelectedItem="{Binding SelectedManualSpeaker}" DisplayMemberPath="DisplayName" AutomationProperties.Name="{DynamicResource Local.AssignSpeaker}" Margin="0,0,0,8"/>
+                                        </Grid>
                                     </StackPanel>
                                     <Grid Grid.Row="1">
                                         <ListBox x:Name="TranscriptList" ItemsSource="{Binding Captions}" ItemTemplate="{StaticResource CaptionRow}"/>
