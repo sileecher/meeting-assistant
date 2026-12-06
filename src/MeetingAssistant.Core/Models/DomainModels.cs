@@ -111,5 +111,45 @@ public sealed class MeetingReportRecord
     public string ReportJson { get; set; } = "{}";
     public int UnverifiedCount { get; set; }
     public string ModelName { get; set; } = "gpt-5.4-mini";
+    public string? AnalysisIdentity { get; set; }
+    public long? InputTokens { get; set; }
+    public long? OutputTokens { get; set; }
+    public long? TotalTokens { get; set; }
+    public long? CachedInputTokens { get; set; }
+    public decimal? EstimatedCostAmount { get; set; }
+    public string? EstimatedCostCurrency { get; set; }
+    public string? EstimatedCostBasis { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
+
+public sealed class AnalysisAttemptRecord
+{
+    public long Id { get; set; }
+    public string MeetingId { get; set; } = string.Empty;
+    public string AnalysisIdentity { get; set; } = string.Empty;
+    public string ConfiguredModel { get; set; } = string.Empty;
+    public string? ProviderModel { get; set; }
+    public string Outcome { get; set; } = "Succeeded";
+    public long? InputTokens { get; set; }
+    public long? OutputTokens { get; set; }
+    public long? ReasoningTokens { get; set; }
+    public long? CachedInputTokens { get; set; }
+    public long? TotalTokens { get; set; }
+    public decimal? EstimatedCostAmount { get; set; }
+    public string? EstimatedCostCurrency { get; set; }
+    public string? PricingSnapshotJson { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed record AggregateUsageSummary(
+    int TotalAttempts,
+    int SucceededAttempts,
+    int FailedBillableAttempts,
+    long KnownInputTokens,
+    long KnownOutputTokens,
+    long KnownReasoningTokens,
+    long KnownCachedInputTokens,
+    long KnownTotalTokens,
+    int UnknownUsageAttempts,
+    decimal? TotalEstimatedCost,
+    string? CostCurrency);

@@ -77,3 +77,8 @@ Every subsequent sprint report must explicitly include:
 - Remaining limitations and blockers.
 - Reproducible manual acceptance criteria (flagging any potentially paid or hardware step).
 - Evidence-based GO / CONDITIONAL GO / NO-GO readiness verdicts. Short optimistic completion summaries are insufficient.
+
+## Commit & Pull Request Standards
+- Use Conventional Commits (`feat(scope): ...`, `fix(scope): ...`, `docs: ...`, `test: ...`) with a clear imperative subject line.
+- Include a concise commit body summarizing: scope of changes, verification evidence (exact test counts, build/publish results), known limitations, and linked report path when applicable.
+- Pull request descriptions must state: objective, summary of changes, exact verification commands/results, privacy/security impact, and explicit known limitations (never claim unexecuted live API or long-duration tests).

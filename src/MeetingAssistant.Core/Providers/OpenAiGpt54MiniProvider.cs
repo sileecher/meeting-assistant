@@ -28,7 +28,7 @@ public sealed class OpenAiGpt54MiniProvider : IReportProvider
         _settings = settings;
         _secretStore = secretStore;
         _logger = logger;
-        _options = options ?? new();
+        _options = options ?? settings.CreateAnalysisProviderOptions();
         if (_options.MaximumRateLimitRetries is < 0 or > 2 || _options.MaximumRetryDelay < TimeSpan.Zero ||
             _options.MaximumRetryDelay > TimeSpan.FromSeconds(30))
             throw new ArgumentOutOfRangeException(nameof(options));

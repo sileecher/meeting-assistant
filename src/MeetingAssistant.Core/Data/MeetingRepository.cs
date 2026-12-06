@@ -44,6 +44,14 @@ public interface IMeetingRepository
     Task SetSegmentExcludedAsync(string meetingId, long segmentId, bool excluded, CancellationToken ct = default);
     Task SaveReportAsync(MeetingReportRecord report, CancellationToken ct = default);
     Task<MeetingReportRecord?> GetLatestReportAsync(string meetingId, CancellationToken ct = default);
+    Task<MeetingReportRecord?> GetReportByAnalysisIdentityAsync(string meetingId, string analysisIdentity, CancellationToken ct = default)
+        => Task.FromResult<MeetingReportRecord?>(null);
+    Task RecordAnalysisAttemptAsync(AnalysisAttemptRecord attempt, CancellationToken ct = default)
+        => Task.CompletedTask;
+    Task<IReadOnlyList<AnalysisAttemptRecord>> GetAnalysisAttemptsAsync(string meetingId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<AnalysisAttemptRecord>>(Array.Empty<AnalysisAttemptRecord>());
+    Task<AggregateUsageSummary> GetAggregateUsageSummaryAsync(CancellationToken ct = default)
+        => Task.FromResult(new AggregateUsageSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, null, null));
 }
 
 /// <summary>
@@ -267,6 +275,47 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
             cmd.CommandText = "ALTER TABLE transcript_segments ADD COLUMN excluded_from_report INTEGER NOT NULL DEFAULT 0;";
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
+        var reportColumns = new (string Name, string Definition)[]
+        {
+            ("analysis_identity", "TEXT"),
+            ("input_tokens", "INTEGER"),
+            ("output_tokens", "INTEGER"),
+            ("total_tokens", "INTEGER"),
+            ("cached_input_tokens", "INTEGER"),
+            ("estimated_cost_amount", "TEXT"),
+            ("estimated_cost_currency", "TEXT"),
+            ("estimated_cost_basis", "TEXT")
+        };
+        foreach (var (colName, colDef) in reportColumns)
+        {
+            if (!await HasColumnAsync(conn, tx, "meeting_reports", colName, ct).ConfigureAwait(false))
+            {
+                cmd.CommandText = $"ALTER TABLE meeting_reports ADD COLUMN {colName} {colDef};";
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+        }
+        cmd.CommandText = """
+            CREATE INDEX IF NOT EXISTS idx_reports_meeting_identity ON meeting_reports(meeting_id, analysis_identity);
+            CREATE TABLE IF NOT EXISTS analysis_attempts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+                analysis_identity TEXT NOT NULL,
+                configured_model TEXT NOT NULL,
+                provider_model TEXT,
+                outcome TEXT NOT NULL,
+                input_tokens INTEGER,
+                output_tokens INTEGER,
+                reasoning_tokens INTEGER,
+                cached_input_tokens INTEGER,
+                total_tokens INTEGER,
+                estimated_cost_amount TEXT,
+                estimated_cost_currency TEXT,
+                pricing_snapshot_json TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_attempts_meeting ON analysis_attempts(meeting_id, created_at);
+            """;
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 
@@ -775,9 +824,13 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         cmd.CommandText = """
             INSERT INTO meeting_reports (
                 meeting_id, version, input_fingerprint, meeting_type,
-                report_json, unverified_count, model_name, created_at
+                report_json, unverified_count, model_name, created_at,
+                analysis_identity, input_tokens, output_tokens, total_tokens,
+                cached_input_tokens, estimated_cost_amount, estimated_cost_currency, estimated_cost_basis
             ) VALUES (
-                $mid, $ver, $fp, $type, $json, $unv, $model, $at
+                $mid, $ver, $fp, $type, $json, $unv, $model, $at,
+                $aid, $inTok, $outTok, $totTok,
+                $cachedTok, $costAmt, $costCur, $costBasis
             );
             SELECT last_insert_rowid();
             """;
@@ -789,6 +842,16 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         cmd.Parameters.AddWithValue("$unv", report.UnverifiedCount);
         cmd.Parameters.AddWithValue("$model", report.ModelName);
         cmd.Parameters.AddWithValue("$at", report.CreatedAt.ToString("O"));
+        cmd.Parameters.AddWithValue("$aid", (object?)report.AnalysisIdentity ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$inTok", (object?)report.InputTokens ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$outTok", (object?)report.OutputTokens ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$totTok", (object?)report.TotalTokens ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$cachedTok", (object?)report.CachedInputTokens ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$costAmt", report.EstimatedCostAmount.HasValue
+            ? report.EstimatedCostAmount.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : DBNull.Value);
+        cmd.Parameters.AddWithValue("$costCur", (object?)report.EstimatedCostCurrency ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$costBasis", (object?)report.EstimatedCostBasis ?? DBNull.Value);
         report.Id = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
     }
 
@@ -799,8 +862,37 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         cmd.CommandText = "SELECT * FROM meeting_reports WHERE meeting_id = $mid ORDER BY version DESC, id DESC LIMIT 1;";
         cmd.Parameters.AddWithValue("$mid", meetingId);
         await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        if (!await r.ReadAsync(ct).ConfigureAwait(false))
+        return await r.ReadAsync(ct).ConfigureAwait(false) ? ReadReportRecord(r) : null;
+    }
+
+    public async Task<MeetingReportRecord?> GetReportByAnalysisIdentityAsync(string meetingId, string analysisIdentity, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(analysisIdentity))
             return null;
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT * FROM meeting_reports WHERE meeting_id = $mid AND analysis_identity = $aid ORDER BY version DESC, id DESC LIMIT 1;";
+        cmd.Parameters.AddWithValue("$mid", meetingId);
+        cmd.Parameters.AddWithValue("$aid", analysisIdentity);
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await r.ReadAsync(ct).ConfigureAwait(false) ? ReadReportRecord(r) : null;
+    }
+
+    private static MeetingReportRecord ReadReportRecord(SqliteDataReader r)
+    {
+        static string? GetNullableString(SqliteDataReader reader, string col)
+        {
+            int ord = reader.GetOrdinal(col);
+            return reader.IsDBNull(ord) ? null : reader.GetString(ord);
+        }
+        static long? GetNullableInt64(SqliteDataReader reader, string col)
+        {
+            int ord = reader.GetOrdinal(col);
+            return reader.IsDBNull(ord) ? null : reader.GetInt64(ord);
+        }
+        var costText = GetNullableString(r, "estimated_cost_amount");
+        decimal? costAmount = decimal.TryParse(costText, System.Globalization.NumberStyles.Number,
+            System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
 
         return new MeetingReportRecord
         {
@@ -812,8 +904,120 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
             ReportJson = r.GetString(r.GetOrdinal("report_json")),
             UnverifiedCount = r.GetInt32(r.GetOrdinal("unverified_count")),
             ModelName = r.GetString(r.GetOrdinal("model_name")),
+            AnalysisIdentity = GetNullableString(r, "analysis_identity"),
+            InputTokens = GetNullableInt64(r, "input_tokens"),
+            OutputTokens = GetNullableInt64(r, "output_tokens"),
+            TotalTokens = GetNullableInt64(r, "total_tokens"),
+            CachedInputTokens = GetNullableInt64(r, "cached_input_tokens"),
+            EstimatedCostAmount = costAmount,
+            EstimatedCostCurrency = GetNullableString(r, "estimated_cost_currency"),
+            EstimatedCostBasis = GetNullableString(r, "estimated_cost_basis"),
             CreatedAt = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("created_at")))
         };
+    }
+
+    public async Task RecordAnalysisAttemptAsync(AnalysisAttemptRecord attempt, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO analysis_attempts (
+                meeting_id, analysis_identity, configured_model, provider_model, outcome,
+                input_tokens, output_tokens, reasoning_tokens, cached_input_tokens, total_tokens,
+                estimated_cost_amount, estimated_cost_currency, pricing_snapshot_json, created_at
+            ) VALUES (
+                $mid, $aid, $cmodel, $pmodel, $outcome,
+                $inTok, $outTok, $reasTok, $cachedTok, $totTok,
+                $costAmt, $costCur, $pricing, $at
+            );
+            SELECT last_insert_rowid();
+            """;
+        cmd.Parameters.AddWithValue("$mid", attempt.MeetingId);
+        cmd.Parameters.AddWithValue("$aid", attempt.AnalysisIdentity);
+        cmd.Parameters.AddWithValue("$cmodel", attempt.ConfiguredModel);
+        cmd.Parameters.AddWithValue("$pmodel", (object?)attempt.ProviderModel ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$outcome", attempt.Outcome);
+        cmd.Parameters.AddWithValue("$inTok", (object?)attempt.InputTokens ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$outTok", (object?)attempt.OutputTokens ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$reasTok", (object?)attempt.ReasoningTokens ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$cachedTok", (object?)attempt.CachedInputTokens ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$totTok", (object?)attempt.TotalTokens ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$costAmt", attempt.EstimatedCostAmount.HasValue
+            ? attempt.EstimatedCostAmount.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : DBNull.Value);
+        cmd.Parameters.AddWithValue("$costCur", (object?)attempt.EstimatedCostCurrency ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$pricing", (object?)attempt.PricingSnapshotJson ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$at", attempt.CreatedAt.ToString("O"));
+        attempt.Id = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
+    }
+
+    public async Task<IReadOnlyList<AnalysisAttemptRecord>> GetAnalysisAttemptsAsync(string meetingId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT * FROM analysis_attempts WHERE meeting_id = $mid ORDER BY id ASC;";
+        cmd.Parameters.AddWithValue("$mid", meetingId);
+        var list = new List<AnalysisAttemptRecord>();
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await r.ReadAsync(ct).ConfigureAwait(false))
+        {
+            static string? GetStr(SqliteDataReader rd, string c) { int o = rd.GetOrdinal(c); return rd.IsDBNull(o) ? null : rd.GetString(o); }
+            static long? GetI64(SqliteDataReader rd, string c) { int o = rd.GetOrdinal(c); return rd.IsDBNull(o) ? null : rd.GetInt64(o); }
+            var costStr = GetStr(r, "estimated_cost_amount");
+            decimal? costVal = decimal.TryParse(costStr, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
+            list.Add(new AnalysisAttemptRecord
+            {
+                Id = r.GetInt64(r.GetOrdinal("id")),
+                MeetingId = r.GetString(r.GetOrdinal("meeting_id")),
+                AnalysisIdentity = r.GetString(r.GetOrdinal("analysis_identity")),
+                ConfiguredModel = r.GetString(r.GetOrdinal("configured_model")),
+                ProviderModel = GetStr(r, "provider_model"),
+                Outcome = r.GetString(r.GetOrdinal("outcome")),
+                InputTokens = GetI64(r, "input_tokens"),
+                OutputTokens = GetI64(r, "output_tokens"),
+                ReasoningTokens = GetI64(r, "reasoning_tokens"),
+                CachedInputTokens = GetI64(r, "cached_input_tokens"),
+                TotalTokens = GetI64(r, "total_tokens"),
+                EstimatedCostAmount = costVal,
+                EstimatedCostCurrency = GetStr(r, "estimated_cost_currency"),
+                PricingSnapshotJson = GetStr(r, "pricing_snapshot_json"),
+                CreatedAt = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("created_at")))
+            });
+        }
+        return list;
+    }
+
+    public async Task<AggregateUsageSummary> GetAggregateUsageSummaryAsync(CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT outcome, input_tokens, output_tokens, reasoning_tokens, cached_input_tokens, total_tokens, estimated_cost_amount, estimated_cost_currency FROM analysis_attempts;";
+        int total = 0, succeeded = 0, failed = 0, unknownUsage = 0;
+        long inTok = 0, outTok = 0, reasTok = 0, cachedTok = 0, totTok = 0;
+        decimal costSum = 0m;
+        bool hasCost = false;
+        string? currency = null;
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await r.ReadAsync(ct).ConfigureAwait(false))
+        {
+            total++;
+            var outcome = r.GetString(0);
+            if (outcome == "Succeeded") succeeded++; else failed++;
+            bool hasIn = !r.IsDBNull(1), hasOut = !r.IsDBNull(2);
+            if (!hasIn && !hasOut) unknownUsage++;
+            if (hasIn) inTok += r.GetInt64(1);
+            if (hasOut) outTok += r.GetInt64(2);
+            if (!r.IsDBNull(3)) reasTok += r.GetInt64(3);
+            if (!r.IsDBNull(4)) cachedTok += r.GetInt64(4);
+            if (!r.IsDBNull(5)) totTok += r.GetInt64(5);
+            if (!r.IsDBNull(6) && decimal.TryParse(r.GetString(6), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var c))
+            {
+                costSum += c;
+                hasCost = true;
+                if (!r.IsDBNull(7)) currency ??= r.GetString(7);
+            }
+        }
+        return new AggregateUsageSummary(total, succeeded, failed, inTok, outTok, reasTok, cachedTok, totTok, unknownUsage, hasCost ? costSum : null, currency);
     }
 
     private static async Task UpsertSpeakerInternalAsync(SqliteConnection conn, SqliteTransaction tx, SpeakerRecord spk, CancellationToken ct)

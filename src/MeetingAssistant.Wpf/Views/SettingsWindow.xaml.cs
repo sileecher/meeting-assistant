@@ -12,16 +12,18 @@ public partial class SettingsWindow : Window
     private readonly ISecretStore _secretStore;
     private readonly ApiSecrets _existingSecrets;
     private readonly LocalModelManager _models;
+    private readonly MeetingAssistant.Core.Data.IMeetingRepository? _repository;
     private CancellationTokenSource? _download;
     private CancellationTokenSource? _diarizationDownload;
 
-    public SettingsWindow(AppSettings settings, ISecretStore secretStore, AudioDeviceWatcher deviceWatcher, LocalModelManager models)
+    public SettingsWindow(AppSettings settings, ISecretStore secretStore, AudioDeviceWatcher deviceWatcher, LocalModelManager models, MeetingAssistant.Core.Data.IMeetingRepository? repository = null)
     {
         InitializeComponent();
         MaxHeight = SystemParameters.WorkArea.Height;
         MaxWidth = SystemParameters.WorkArea.Width;
         _settings = settings;
         _models = models;
+        _repository = repository;
         ModelCombo.ItemsSource = LocalModelManager.Catalog;
         ModelCombo.SelectedItem = LocalModelManager.Catalog.FirstOrDefault(m => m.Id == settings.LocalModelId)
             ?? LocalModelManager.Catalog.FirstOrDefault(m => m.Id == "small")
@@ -42,6 +44,9 @@ public partial class SettingsWindow : Window
             ?? devices.FirstOrDefault();
 
         LocalNameBox.Text = _settings.LocalUserDisplayName;
+        OpenAiModelBox.Text = _settings.OpenAiReportModel;
+        InputBudgetBox.Text = _settings.AnalysisInputTokenLimit.ToString();
+        OutputBudgetBox.Text = _settings.AnalysisOutputTokenLimit.ToString();
         PrefLangCombo.SelectedIndex = _settings.PreferredLanguage == "en" ? 2 : _settings.PreferredLanguage == "tr" ? 1 : 0;
 
         MinSpkSlider.Value = Math.Clamp(_settings.MinSpeakerTotalSec, 5, 15);
@@ -54,7 +59,24 @@ public partial class SettingsWindow : Window
         AutoReportCheck.IsChecked = _settings.AutoGenerateReport;
         AutoDiarizationCheck.IsChecked = _settings.EnableAutomaticDiarization;
         RefreshDiarizationStatus();
+        _ = LoadUsageSummaryAsync();
         Presentation.LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+    }
+
+    private async Task LoadUsageSummaryAsync()
+    {
+        if (_repository is null) return;
+        try
+        {
+            var summary = await _repository.GetAggregateUsageSummaryAsync();
+            var costText = summary.TotalEstimatedCost.HasValue
+                ? $"{summary.TotalEstimatedCost.Value:F4} {summary.CostCurrency ?? "USD"}"
+                : "-";
+            UsageSummaryText.Text = AppText.Format("Analysis.UsageSummary",
+                summary.TotalAttempts, summary.SucceededAttempts, summary.FailedBillableAttempts,
+                summary.KnownInputTokens, summary.KnownOutputTokens, summary.KnownReasoningTokens, costText);
+        }
+        catch { }
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)
@@ -103,6 +125,12 @@ public partial class SettingsWindow : Window
             _settings.SelectedMicrophoneDeviceId = mic.DeviceId;
 
         _settings.LocalUserDisplayName = string.IsNullOrWhiteSpace(LocalNameBox.Text) ? "Ben" : LocalNameBox.Text.Trim();
+        if (!string.IsNullOrWhiteSpace(OpenAiModelBox.Text))
+            _settings.OpenAiReportModel = OpenAiModelBox.Text.Trim();
+        if (long.TryParse(InputBudgetBox.Text, out var parsedIn) && parsedIn >= 1_024)
+            _settings.AnalysisInputTokenLimit = parsedIn;
+        if (int.TryParse(OutputBudgetBox.Text, out var parsedOut) && parsedOut >= 512)
+            _settings.AnalysisOutputTokenLimit = parsedOut;
         if (ModelCombo.SelectedItem is LocalModel model) _settings.LocalModelId = model.Id;
         _settings.LocalRuntime = RuntimeCombo.SelectedIndex == 1 ? "cpu" : "auto";
         _settings.PreferredLanguage = PrefLangCombo.SelectedIndex == 2 ? "en" : PrefLangCombo.SelectedIndex == 1 ? "tr" : "auto";
