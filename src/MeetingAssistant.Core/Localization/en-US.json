@@ -386,5 +386,10 @@
   "Local.DiarizationDeleteConfirm": "Delete speaker diarization models? Audio and transcripts are preserved.",
   "Local.DiarizationMissingModel": "Speaker diarization models are not installed. Speakers remain unknown.",
   "Local.DiarizationInvalidModel": "Speaker diarization model is invalid or corrupted. Download it again in Settings.",
-  "Local.DiarizationFallbackMissingAudio": "Audio file not found for speaker diarization."
+  "Local.DiarizationFallbackMissingAudio": "Audio file not found for speaker diarization.",
+  "Analysis.CacheHit": "Reused cached analysis report (no new API call made).",
+  "Analysis.Model": "OpenAI analysis model",
+  "Analysis.InputTokenLimit": "Input token budget",
+  "Analysis.OutputTokenLimit": "Output token limit",
+  "Analysis.UsageSummary": "Total analysis: {0} attempts ({1} succeeded, {2} failed) | Input: {3} | Output: {4} | Reasoning: {5} | Est. cost: {6}"
 }

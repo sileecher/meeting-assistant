@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Threading.Channels;
+using MeetingAssistant.Core.Analysis;
 using MeetingAssistant.Core.Audio;
 using MeetingAssistant.Core.Config;
 using MeetingAssistant.Core.Data;
@@ -330,6 +331,30 @@ public sealed class JobOrchestrator : IAsyncDisposable
         }
 
         var fingerprint = _validator.ComputeInputFingerprint(request);
+        var excludedIds = transcript.Segments.Where(s => s.IsExcludedFromReport).Select(s => s.Id).ToArray();
+        var providerOptions = _settings.CreateAnalysisProviderOptions();
+        var prepared = TranscriptPreparation.Prepare(request);
+        var analysisConfig = new AnalysisConfiguration(
+            _reportProvider.ModelName,
+            _settings.OpenAiApiBaseUrl.TrimEnd('/'),
+            ReportPrompt.Version,
+            ReportPrompt.SchemaVersion,
+            ["tr", "en"],
+            providerOptions.Budget.OutputLimit);
+        var analysisIdentity = AnalysisIdentity.Compute(
+            prepared,
+            analysisConfig,
+            excludedIds,
+            OpenAiGpt54MiniProvider.BuildSystemPrompt(),
+            OpenAiGpt54MiniProvider.BuildStrictReportJsonSchema().ToJsonString());
+
+        var cachedReport = await _repository.GetReportByAnalysisIdentityAsync(meeting.Id, analysisIdentity, ct).ConfigureAwait(false);
+        if (cachedReport is not null)
+        {
+            await SetStatusAsync(meeting, MeetingStatus.Completed, AppText.Get("Analysis.CacheHit"), ct).ConfigureAwait(false);
+            return;
+        }
+
         var previous = await _repository.GetLatestReportAsync(meeting.Id, ct).ConfigureAwait(false);
         if (previous?.InputFingerprint == fingerprint && previous.ModelName == _reportProvider.ModelName)
         {
@@ -338,7 +363,64 @@ public sealed class JobOrchestrator : IAsyncDisposable
         }
 
         await SetStatusAsync(meeting, MeetingStatus.Summarizing, AppText.Get("Message051"), ct).ConfigureAwait(false);
-        var generated = await _reportProvider.GenerateBilingualReportAsync(request, ct).ConfigureAwait(false);
+        ReportGenerationResult generated;
+        ProviderUsage? usage = null;
+        EstimatedCost? estimatedCost = null;
+        string? pricingSnapshotJson = providerOptions.Pricing is { } snapPricing
+            ? JsonSerializer.Serialize(snapPricing) : null;
+        if (_reportProvider is OpenAiGpt54MiniProvider openAi)
+        {
+            try
+            {
+                var execution = await openAi.GenerateAnalysisAsync(request, ct, excludedIds).ConfigureAwait(false);
+                generated = execution.Generation;
+                analysisIdentity = execution.Identity;
+                usage = execution.Usage;
+                estimatedCost = execution.UsageBasedEstimatedCost ?? execution.EstimatedMaximumCost;
+                await _repository.RecordAnalysisAttemptAsync(new AnalysisAttemptRecord
+                {
+                    MeetingId = meeting.Id,
+                    AnalysisIdentity = analysisIdentity,
+                    ConfiguredModel = generated.ModelName,
+                    ProviderModel = usage.Model,
+                    Outcome = "Succeeded",
+                    InputTokens = usage.InputTokens,
+                    OutputTokens = usage.OutputTokens,
+                    ReasoningTokens = usage.ReasoningTokens,
+                    CachedInputTokens = usage.CachedInputTokens,
+                    TotalTokens = usage.TotalTokens,
+                    EstimatedCostAmount = estimatedCost?.Amount,
+                    EstimatedCostCurrency = estimatedCost?.Currency,
+                    PricingSnapshotJson = pricingSnapshotJson
+                }, ct).ConfigureAwait(false);
+            }
+            catch (AnalysisProviderException ex) when (ex.Usage is not null)
+            {
+                var failedCost = providerOptions.Pricing is { } p ? AnalysisCost.FromProvider(ex.Usage, p) : null;
+                await _repository.RecordAnalysisAttemptAsync(new AnalysisAttemptRecord
+                {
+                    MeetingId = meeting.Id,
+                    AnalysisIdentity = analysisIdentity,
+                    ConfiguredModel = _reportProvider.ModelName,
+                    ProviderModel = ex.Usage.Model,
+                    Outcome = ex.Kind.ToString(),
+                    InputTokens = ex.Usage.InputTokens,
+                    OutputTokens = ex.Usage.OutputTokens,
+                    ReasoningTokens = ex.Usage.ReasoningTokens,
+                    CachedInputTokens = ex.Usage.CachedInputTokens,
+                    TotalTokens = ex.Usage.TotalTokens,
+                    EstimatedCostAmount = failedCost?.Amount,
+                    EstimatedCostCurrency = failedCost?.Currency,
+                    PricingSnapshotJson = pricingSnapshotJson
+                }, CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
+        }
+        else
+        {
+            generated = await _reportProvider.GenerateBilingualReportAsync(request, ct).ConfigureAwait(false);
+        }
+
         var validation = _validator.ValidateAndSanitize(generated.Report, request);
         await _repository.SaveReportAsync(new MeetingReportRecord
         {
@@ -348,7 +430,15 @@ public sealed class JobOrchestrator : IAsyncDisposable
             MeetingType = validation.SanitizedReport.MeetingType,
             ReportJson = JsonSerializer.Serialize(validation.SanitizedReport),
             UnverifiedCount = validation.UnverifiedItemCount,
-            ModelName = generated.ModelName
+            ModelName = generated.ModelName,
+            AnalysisIdentity = analysisIdentity,
+            InputTokens = usage?.InputTokens,
+            OutputTokens = usage?.OutputTokens,
+            TotalTokens = usage?.TotalTokens,
+            CachedInputTokens = usage?.CachedInputTokens,
+            EstimatedCostAmount = estimatedCost?.Amount,
+            EstimatedCostCurrency = estimatedCost?.Currency,
+            EstimatedCostBasis = estimatedCost?.Basis
         }, ct).ConfigureAwait(false);
         await SetStatusAsync(meeting, MeetingStatus.Completed, AppText.Get("Message052"), ct).ConfigureAwait(false);
     }

@@ -386,5 +386,10 @@
   "Local.DiarizationDeleteConfirm": "Konuşmacı ayrımı modelleri silinsin mi? Sesler ve transkriptler korunur.",
   "Local.DiarizationMissingModel": "Konuşmacı ayrımı modelleri yüklü değil. Konuşmacılar bilinmiyor olarak bırakıldı.",
   "Local.DiarizationInvalidModel": "Konuşmacı ayrımı modeli geçersiz veya bozuk. Ayarlar’dan yeniden indirin.",
-  "Local.DiarizationFallbackMissingAudio": "Konuşmacı ayrımı için ses dosyası bulunamadı."
+  "Local.DiarizationFallbackMissingAudio": "Konuşmacı ayrımı için ses dosyası bulunamadı.",
+  "Analysis.CacheHit": "Önbellekteki güncel analiz raporu kullanıldı (yeni API çağrısı yapılmadı).",
+  "Analysis.Model": "OpenAI analiz modeli",
+  "Analysis.InputTokenLimit": "Giriş token bütçesi",
+  "Analysis.OutputTokenLimit": "Çıkış token sınırı",
+  "Analysis.UsageSummary": "Toplam analiz: {0} deneme ({1} başarılı, {2} hatalı) | Giriş: {3} | Çıkış: {4} | Akıl yürütme: {5} | Tahmini maliyet: {6}"
 }

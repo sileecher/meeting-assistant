@@ -65,6 +65,13 @@
                         <TextBlock x:Name="OpenAiStatusLabel"/>
                         <TextBlock Text="{DynamicResource UiApiAnahtar}"/>
                         <PasswordBox x:Name="OpenAiKeyBox" AutomationProperties.Name="{DynamicResource UiOpenaiApiAnahtar}"/>
+                        <TextBlock Text="{DynamicResource Analysis.Model}"/>
+                        <TextBox x:Name="OpenAiModelBox" AutomationProperties.Name="{DynamicResource Analysis.Model}"/>
+                        <TextBlock Text="{DynamicResource Analysis.InputTokenLimit}"/>
+                        <TextBox x:Name="InputBudgetBox" AutomationProperties.Name="{DynamicResource Analysis.InputTokenLimit}"/>
+                        <TextBlock Text="{DynamicResource Analysis.OutputTokenLimit}"/>
+                        <TextBox x:Name="OutputBudgetBox" AutomationProperties.Name="{DynamicResource Analysis.OutputTokenLimit}"/>
+                        <TextBlock x:Name="UsageSummaryText" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                         <TextBlock Text="{DynamicResource UiAnahtarlarWindowsDpapiIleSifrelenirBosAlanMevcutAnahtarKorur}" Style="{StaticResource SecondaryText}"/>
                         <CheckBox x:Name="AutoReportCheck" Visibility="Collapsed" Content="{DynamicResource UiTranskriptHazrOldugundaRaporuOtomatikOlustur}"/>
                     </StackPanel>

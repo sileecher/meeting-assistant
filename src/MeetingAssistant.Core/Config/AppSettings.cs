@@ -56,6 +56,37 @@ public sealed class AppSettings
 
     public string OpenAiApiBaseUrl { get; set; } = "https://api.openai.com/v1";
     public string OpenAiReportModel { get; set; } = "gpt-5.4-mini";
+    public long AnalysisInputTokenLimit { get; set; } = 64_000;
+    public int AnalysisOutputTokenLimit { get; set; } = 8_000;
+    public long AnalysisContextWindow { get; set; } = 80_000;
+    public decimal? AnalysisInputPricePerMillion { get; set; }
+    public decimal? AnalysisOutputPricePerMillion { get; set; }
+    public decimal? AnalysisCachedInputPricePerMillion { get; set; }
+    public string AnalysisPriceCurrency { get; set; } = "USD";
+
+    public Analysis.AnalysisProviderOptions CreateAnalysisProviderOptions()
+    {
+        int outputLimit = Math.Clamp(AnalysisOutputTokenLimit, 512, 32_000);
+        long contextWindow = Math.Max(AnalysisContextWindow, outputLimit + 1_024);
+        long inputLimit = Math.Clamp(AnalysisInputTokenLimit, 1_024, contextWindow);
+        Analysis.TokenPricing? pricing = AnalysisInputPricePerMillion is >= 0m && AnalysisOutputPricePerMillion is >= 0m
+            ? new Analysis.TokenPricing(
+                string.IsNullOrWhiteSpace(AnalysisPriceCurrency) ? "USD" : AnalysisPriceCurrency.Trim(),
+                AnalysisInputPricePerMillion.Value,
+                AnalysisOutputPricePerMillion.Value,
+                AnalysisCachedInputPricePerMillion is >= 0m ? AnalysisCachedInputPricePerMillion.Value : null)
+            : null;
+        return new Analysis.AnalysisProviderOptions
+        {
+            Budget = new Analysis.TokenBudgetOptions(
+                InputLimit: inputLimit,
+                OutputLimit: outputLimit,
+                ContextWindow: contextWindow,
+                ModelOutputLimit: Math.Max(outputLimit, 8_000)),
+            Pricing = pricing
+        };
+    }
+
     public string SileroVadModelPath { get; set; } = Path.Combine(AppContext.BaseDirectory, "Assets", "silero_vad.onnx");
 
     public string LocalModelId { get; set; } = "small";
