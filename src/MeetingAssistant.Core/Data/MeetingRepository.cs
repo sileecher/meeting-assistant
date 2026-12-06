@@ -326,6 +326,11 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
             CREATE INDEX IF NOT EXISTS idx_attempts_meeting ON analysis_attempts(meeting_id, created_at);
             """;
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        if (!await HasColumnAsync(conn, tx, "analysis_attempts", "failure_codes_json", ct).ConfigureAwait(false))
+        {
+            cmd.CommandText = "ALTER TABLE analysis_attempts ADD COLUMN failure_codes_json TEXT;";
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
         await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 
@@ -739,6 +744,8 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
 
     public async Task RenameSpeakerAsync(string speakerId, string newDisplayName, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(newDisplayName) || newDisplayName.Trim().Length > 120)
+            throw new ArgumentException(AppText.Get("Local.SpeakerName"), nameof(newDisplayName));
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "UPDATE speakers SET display_name = $name, needs_review = 0 WHERE id = $id;";
@@ -934,11 +941,11 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
             INSERT INTO analysis_attempts (
                 meeting_id, analysis_identity, configured_model, provider_model, outcome,
                 input_tokens, output_tokens, reasoning_tokens, cached_input_tokens, total_tokens,
-                estimated_cost_amount, estimated_cost_currency, pricing_snapshot_json, created_at
+                estimated_cost_amount, estimated_cost_currency, pricing_snapshot_json, failure_codes_json, created_at
             ) VALUES (
                 $mid, $aid, $cmodel, $pmodel, $outcome,
                 $inTok, $outTok, $reasTok, $cachedTok, $totTok,
-                $costAmt, $costCur, $pricing, $at
+                $costAmt, $costCur, $pricing, $failureCodes, $at
             );
             SELECT last_insert_rowid();
             """;
@@ -957,6 +964,7 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
             : DBNull.Value);
         cmd.Parameters.AddWithValue("$costCur", (object?)attempt.EstimatedCostCurrency ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$pricing", (object?)attempt.PricingSnapshotJson ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$failureCodes", (object?)attempt.FailureCodesJson ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$at", attempt.CreatedAt.ToString("O"));
         attempt.Id = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
     }
@@ -991,6 +999,7 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
                 EstimatedCostAmount = costVal,
                 EstimatedCostCurrency = GetStr(r, "estimated_cost_currency"),
                 PricingSnapshotJson = GetStr(r, "pricing_snapshot_json"),
+                FailureCodesJson = GetStr(r, "failure_codes_json"),
                 CreatedAt = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("created_at")))
             });
         }

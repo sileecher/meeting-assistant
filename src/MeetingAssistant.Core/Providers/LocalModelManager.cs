@@ -103,6 +103,8 @@ public sealed class LocalModelManager
     }
     public async Task DownloadAsync(LocalModel model, IProgress<int>? progress = null, CancellationToken ct = default)
     {
+        if (Environment.GetEnvironmentVariable("MEETING_ASSISTANT_OFFLINE") == "1")
+            throw new InvalidOperationException(AppText.Get("Local.OfflineDownload"));
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         string temporary = PathFor(model) + ".download";
         try
@@ -178,6 +180,8 @@ public sealed class LocalModelManager
 
     public async Task DownloadDiarizationModelsAsync(IProgress<int>? progress = null, CancellationToken ct = default)
     {
+        if (Environment.GetEnvironmentVariable("MEETING_ASSISTANT_OFFLINE") == "1")
+            throw new InvalidOperationException(AppText.Get("Local.OfflineDownload"));
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {

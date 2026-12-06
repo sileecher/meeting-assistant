@@ -392,6 +392,8 @@
   "Analysis.InputTokenLimit": "Input token budget",
   "Analysis.OutputTokenLimit": "Output token limit",
   "Analysis.UsageSummary": "Total analysis: {0} attempts ({1} succeeded, {2} failed) | Input: {3} | Output: {4} | Reasoning: {5} | Est. cost: {6}",
+  "Settings.InvalidInput": "Check the settings: speaker name must be at most 120 characters; model must be a valid model identifier; input budget must be at least 1024, output limit 512–32000, and their sum must fit the context window. No changes were saved.",
+  "Local.OfflineDownload": "Downloads are disabled for this offline session.",
   "Meeting.Rename": "Rename meeting",
   "Meeting.Delete": "Delete meeting",
   "Meeting.DeleteConfirm": "Permanently delete “{0}” and its recordings?",

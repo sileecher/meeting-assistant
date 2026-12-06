@@ -110,7 +110,7 @@ public sealed class MeetingReportRecord
     public MeetingTypeKind MeetingType { get; set; } = MeetingTypeKind.Other;
     public string ReportJson { get; set; } = "{}";
     public int UnverifiedCount { get; set; }
-    public string ModelName { get; set; } = "gpt-5.4-mini";
+    public string ModelName { get; set; } = "gpt-6-luna";
     public string? AnalysisIdentity { get; set; }
     public long? InputTokens { get; set; }
     public long? OutputTokens { get; set; }
@@ -138,6 +138,7 @@ public sealed class AnalysisAttemptRecord
     public decimal? EstimatedCostAmount { get; set; }
     public string? EstimatedCostCurrency { get; set; }
     public string? PricingSnapshotJson { get; set; }
+    public string? FailureCodesJson { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 

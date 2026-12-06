@@ -95,6 +95,7 @@ public partial class MainViewModel : ObservableObject
     private MeetingRecord? _activeRecordingMeeting;
     private List<CaptionDisplayItem> _allLoadedCaptions = new();
     private BilingualMeetingReport? _loadedReport;
+    private MeetingReportRecord? _loadedReportRecord;
     private List<SpeakerRecord> _loadedSpeakerRecords = new();
     private List<TranscriptSegment> _loadedSegments = new();
     private string? _loadedMeetingId;
@@ -229,8 +230,11 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedMeetingChanged(MeetingRecord? value)
     {
+        SelectedMeetingTitleDraft = value?.Title ?? "";
+        OnPropertyChanged(nameof(SelectedMeetingTitle));
         _playbackService.Stop();
         _loadedReport = null;
+        _loadedReportRecord = null;
         BuildReportSections();
         NotifyDetail();
         if (value is not null && !HasRecordingSession)
@@ -262,7 +266,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void OpenSettings()
     {
-        var dlg = new SettingsWindow(_settings, _secretStore, _deviceWatcher, _models)
+        var dlg = new SettingsWindow(_settings, _secretStore, _deviceWatcher, _models, _repository)
         {
             Owner = Application.Current?.MainWindow
         };
@@ -492,6 +496,7 @@ public partial class MainViewModel : ObservableObject
         if (IsRecording || StartCaptureCommand.IsRunning || StopCaptureCommand.IsRunning) return;
         var dialog = new OpenFileDialog
         {
+            InitialDirectory = _settings.RecordingsDirectory,
             Title = AppText.Get("Message112"),
             Filter = AppText.Get("Message113")
         };
@@ -503,7 +508,6 @@ public partial class MainViewModel : ObservableObject
         {
             var id = Guid.NewGuid().ToString("N");
             var dir = Path.Combine(_settings.RecordingsDirectory, id);
-            Directory.CreateDirectory(dir);
 
             var destM4a = Path.Combine(dir, "imported.m4a");
             StatusText = AppText.Get("Message114");
@@ -526,6 +530,7 @@ public partial class MainViewModel : ObservableObject
                 Id = id,
                 Title = Path.GetFileNameWithoutExtension(dialog.FileName),
                 CaptureMode = CaptureMode.FileImport,
+                PreferredLanguage = _settings.PreferredLanguage,
                 LiveTranslationEnabled = false,
                 Status = MeetingStatus.Recorded,
                 DurationMs = (long)duration.TotalMilliseconds,
@@ -671,9 +676,13 @@ public partial class MainViewModel : ObservableObject
     private async Task SaveSpeakerNameAsync(SpeakerItemViewModel? speaker)
     {
         var meeting = SelectedMeeting;
-        if (speaker is null || !HasLoadedMeeting() || string.IsNullOrWhiteSpace(speaker.DisplayName))
+        if (speaker is null || !HasLoadedMeeting())
             return;
-
+        if (string.IsNullOrWhiteSpace(speaker.DisplayName) || speaker.DisplayName.Trim().Length > 120)
+        {
+            WarningBanner = AppText.Get("Local.SpeakerName");
+            return;
+        }
         await _repository.RenameSpeakerAsync(speaker.SpeakerId, speaker.DisplayName);
         AddLog(AppText.Format("Message126", (speaker.RawLabel), (speaker.DisplayName)));
         if (SelectedMeeting?.Id == meeting?.Id)
@@ -741,12 +750,20 @@ public partial class MainViewModel : ObservableObject
 
         var tracks = JsonSerializer.Deserialize<List<RecordedTrackMetadata>>(SelectedMeeting.AudioTracksJson) ?? new();
         int exported = 0;
+        int eligible = 0;
         foreach (var t in tracks)
         {
             if (File.Exists(t.PcmPath) && File.Exists(t.MetaPath))
             {
-                var wavPath = Path.ChangeExtension(t.PcmPath, ".wav");
-                CrashSafePcmWriter.WrapPcmToWav(t.PcmPath, t.MetaPath, wavPath);
+                eligible++;
+                var dialog = new SaveFileDialog
+                {
+                    InitialDirectory = _settings.RecordingsDirectory,
+                    FileName = $"{SanitizeFileName(SelectedMeeting.Title)}_{t.Channel}.wav",
+                    Filter = "WAV (*.wav)|*.wav"
+                };
+                if (dialog.ShowDialog() != true) continue;
+                CrashSafePcmWriter.WrapPcmToWav(t.PcmPath, t.MetaPath, dialog.FileName);
                 exported++;
             }
         }
@@ -755,9 +772,8 @@ public partial class MainViewModel : ObservableObject
         {
             StatusText = AppText.Format("Message133", (exported));
             AddLog(AppText.Format("Message134", (exported)));
-            OpenRecordingsFolder();
         }
-        else
+        else if (eligible == 0)
         {
             WarningBanner = AppText.Get("Message135");
         }
@@ -772,6 +788,7 @@ public partial class MainViewModel : ObservableObject
 
         var dlg = new SaveFileDialog
         {
+            InitialDirectory = _settings.RecordingsDirectory,
             FileName = $"{SanitizeFileName(meeting.Title)}_rapor.md",
             Filter = AppText.Get("Message136")
         };
@@ -793,13 +810,15 @@ public partial class MainViewModel : ObservableObject
 
         var dlg = new SaveFileDialog
         {
+            InitialDirectory = _settings.RecordingsDirectory,
             FileName = ReportExporter.BuildSafeFileName(meeting.Title, meeting.MeetingDate, "json"),
             Filter = AppText.Get("Message139")
         };
         if (dlg.ShowDialog() != true || _loadedMeetingId != meeting.Id)
             return;
 
-        var json = _exporter.BuildJson(meeting, _loadedReport, _loadedSpeakerRecords, _loadedSegments, isReportStale: IsReportStale);
+        var json = _exporter.BuildJson(meeting, _loadedReport, _loadedSpeakerRecords, _loadedSegments,
+            isReportStale: IsReportStale, reportMetadata: _loadedReportRecord);
         File.WriteAllText(dlg.FileName, json, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         StatusText = AppText.Format("Message140", (Path.GetFileName(dlg.FileName)));
         AddLog(AppText.Format("Message141", (dlg.FileName)));
@@ -812,8 +831,10 @@ public partial class MainViewModel : ObservableObject
         if (meeting is null || string.IsNullOrWhiteSpace(newTitle))
             return;
         var trimmed = newTitle.Trim();
+        if (trimmed.Length > 200) trimmed = trimmed[..200];
         await _repository.RenameMeetingAsync(meeting.Id, trimmed);
         meeting.Title = trimmed;
+        SelectedMeetingTitleDraft = trimmed;
         OnPropertyChanged(nameof(SelectedMeetingTitle));
         HistoryView.Refresh();
     }
@@ -904,6 +925,7 @@ public partial class MainViewModel : ObservableObject
             WarningBanner = meeting.ErrorMessage is null ? null : AppText.TranslateMessage(meeting.ErrorMessage);
 
             ReportEvidence.Clear();
+            _loadedReportRecord = reportRec;
             _loadedReport = reportRec is null ? null : JsonSerializer.Deserialize<BilingualMeetingReport>(reportRec.ReportJson);
             BuildReportSections();
             if (_loadedReport is null || reportRec is null)

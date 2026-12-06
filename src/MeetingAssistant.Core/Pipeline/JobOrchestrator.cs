@@ -334,13 +334,15 @@ public sealed class JobOrchestrator : IAsyncDisposable
         var excludedIds = transcript.Segments.Where(s => s.IsExcludedFromReport).Select(s => s.Id).ToArray();
         var providerOptions = _settings.CreateAnalysisProviderOptions();
         var prepared = TranscriptPreparation.Prepare(request);
+        var reasoningEffort = string.IsNullOrWhiteSpace(_settings.OpenAiReasoningEffort) ? "none" : _settings.OpenAiReasoningEffort.Trim();
         var analysisConfig = new AnalysisConfiguration(
             _reportProvider.ModelName,
             _settings.OpenAiApiBaseUrl.TrimEnd('/'),
             ReportPrompt.Version,
             ReportPrompt.SchemaVersion,
             ["tr", "en"],
-            providerOptions.Budget.OutputLimit);
+            providerOptions.Budget.OutputLimit,
+            new Dictionary<string, string> { ["reasoning_effort"] = reasoningEffort });
         var analysisIdentity = AnalysisIdentity.Compute(
             prepared,
             analysisConfig,
@@ -404,6 +406,8 @@ public sealed class JobOrchestrator : IAsyncDisposable
                     ConfiguredModel = _reportProvider.ModelName,
                     ProviderModel = ex.Usage.Model,
                     Outcome = ex.Kind.ToString(),
+                    // Persist only fixed validator codes, never response text, quotes or credentials.
+                    FailureCodesJson = JsonSerializer.Serialize(ex.ValidationIssues.Select(i => i.Code).Distinct().ToArray()),
                     InputTokens = ex.Usage.InputTokens,
                     OutputTokens = ex.Usage.OutputTokens,
                     ReasoningTokens = ex.Usage.ReasoningTokens,

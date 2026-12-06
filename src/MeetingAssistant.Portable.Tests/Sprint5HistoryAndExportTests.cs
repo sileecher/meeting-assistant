@@ -133,6 +133,16 @@ public sealed class Sprint5HistoryAndExportTests : IDisposable
         var loaded = AppSettings.LoadOrDefault(corruptedPath);
         Assert.NotNull(loaded);
         Assert.Equal("small", loaded.LocalModelId);
-        Assert.Equal("gpt-5.4-mini", loaded.OpenAiReportModel);
+        Assert.Equal("gpt-6-luna", loaded.OpenAiReportModel);
+        Assert.Equal("none", loaded.OpenAiReasoningEffort);
+        Assert.Equal(0.10m, loaded.AnalysisInputPricePerMillion);
+        Assert.Equal(0.01m, loaded.AnalysisCachedInputPricePerMillion);
+        Assert.Equal(0.50m, loaded.AnalysisOutputPricePerMillion);
+
+        // Verify legacy gpt-5.4-mini settings migrate cleanly to gpt-6-luna
+        var legacyPath = Path.Combine(_tempDir, "legacy-settings.json");
+        File.WriteAllText(legacyPath, "{\"OpenAiReportModel\":\"gpt-5.4-mini\"}");
+        var migrated = AppSettings.LoadOrDefault(legacyPath);
+        Assert.Equal("gpt-6-luna", migrated.OpenAiReportModel);
     }
 }

@@ -52,8 +52,9 @@ public sealed class OpenAiGpt54MiniProvider : IReportProvider
         if (budget.Disposition != BudgetDisposition.Fits) throw new AnalysisBudgetException(budget);
         if (!request.ActiveSegments.Any(s => !prepared.ExcludedSegmentIds.Contains(s.Id)))
             throw new ArgumentException("No included transcript segments.", nameof(request));
+        var reasoningEffort = string.IsNullOrWhiteSpace(_settings.OpenAiReasoningEffort) ? "none" : _settings.OpenAiReasoningEffort.Trim();
         var configuration = new AnalysisConfiguration(model, endpoint, ReportPrompt.Version, ReportPrompt.SchemaVersion,
-            ["tr", "en"], _options.Budget.OutputLimit);
+            ["tr", "en"], _options.Budget.OutputLimit, new Dictionary<string, string> { ["reasoning_effort"] = reasoningEffort });
         string identity = AnalysisIdentity.Compute(prepared, configuration, excludedSegmentIds, systemPrompt, schema.ToJsonString());
         var apiKey = _secretStore.Load().OpenAiApiKey;
         if (string.IsNullOrWhiteSpace(apiKey)) throw new AnalysisProviderException(ProviderFailureKind.Authentication, false);
@@ -64,6 +65,7 @@ public sealed class OpenAiGpt54MiniProvider : IReportProvider
             {
                 ["model"] = model,
                 ["store"] = false,
+                ["reasoning_effort"] = reasoningEffort,
                 ["max_completion_tokens"] = _options.Budget.OutputLimit,
                 ["messages"] = new JsonArray
                 {
@@ -122,7 +124,8 @@ public sealed class OpenAiGpt54MiniProvider : IReportProvider
                     if (message.TryGetProperty("refusal", out var refusal) && refusal.ValueKind == JsonValueKind.String)
                         throw new AnalysisProviderException(ProviderFailureKind.Refusal, false, usage: usage);
                     if (choice.GetProperty("finish_reason").GetString() != "stop")
-                        throw new AnalysisProviderException(ProviderFailureKind.MalformedResponse, false, usage: usage);
+                        throw new AnalysisProviderException(ProviderFailureKind.MalformedResponse, false, usage: usage,
+                            validationIssues: [new("$", "incomplete_completion")]);
                     var content = message.GetProperty("content").GetString();
                     if (string.IsNullOrWhiteSpace(content)) throw new JsonException("Empty content.");
                     var validation = StructuredReportValidator.Validate(content, BuildStrictReportJsonSchema(), request);
@@ -138,7 +141,8 @@ public sealed class OpenAiGpt54MiniProvider : IReportProvider
                     return new(generation, identity, budget, estimated, usage, usageCost, validation.Issues);
                 }
                 catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or IndexOutOfRangeException)
-                { throw new AnalysisProviderException(ProviderFailureKind.MalformedResponse, false, usage: usage, inner: ex); }
+                { throw new AnalysisProviderException(ProviderFailureKind.MalformedResponse, false, usage: usage, inner: ex,
+                    validationIssues: [new("$", "unreadable_response")]); }
             }
         }
         finally { _inFlight.TryRemove(identity, out _); }

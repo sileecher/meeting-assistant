@@ -96,6 +96,20 @@ public class PresentationIntegrationTests
             Assert.Equal(1, vm.TotalMeetingCount);
             Assert.Equal(1, vm.CompletedReportCount);
             Assert.Equal(1, vm.ActionItemCount);
+            var heading=(System.Windows.Controls.TextBlock)window.FindName("SelectedMeetingHeading");
+            var initialSelection=vm.SelectedMeeting;
+            vm.SelectedMeeting=null;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Assert.Equal(AppText.Get("Message162"),heading.Text);
+            vm.SelectedMeeting=initialSelection;
+            await WaitForAsync(()=>!vm.IsDetailLoading&&vm.HasReport);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Assert.Equal(initialSelection!.Title,heading.Text);
+            var historyRadio = VisualChildren(window).OfType<System.Windows.Controls.RadioButton>()
+                .Single(r => System.Windows.Automation.AutomationProperties.GetAutomationId(r) == "NavigateCommand3");
+            var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(historyRadio)!;
+            ((System.Windows.Automation.Provider.ISelectionItemProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.SelectionItem)).Select();
+            Assert.Equal("History", vm.CurrentPage);
             await vm.RunOrRefreshAnalysisCommand.ExecuteAsync(null);
             Assert.Contains("OpenAI", vm.WarningBanner);
             Assert.True(vm.CanAnalyze);
@@ -386,6 +400,14 @@ public class PresentationIntegrationTests
         if (root is System.Windows.Controls.TextBlock text) yield return text.Text;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
             foreach (var value in VisualTexts(VisualTreeHelper.GetChild(root, i))) yield return value;
+    }
+    private static IEnumerable<DependencyObject> VisualChildren(DependencyObject root)
+    {
+        for (int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
+        {
+            var child=VisualTreeHelper.GetChild(root,i);yield return child;
+            foreach(var descendant in VisualChildren(child))yield return descendant;
+        }
     }
     private sealed class BindingListener : TraceListener
     {

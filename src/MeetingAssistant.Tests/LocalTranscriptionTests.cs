@@ -252,7 +252,7 @@ public sealed class LocalTranscriptionTests : IDisposable
         var loaded = AppSettings.LoadOrDefault(settingsPath);
         Assert.Equal("Ece", loaded.LocalUserDisplayName);
         Assert.Equal("small", loaded.LocalModelId);
-        Assert.Equal("gpt-5.4-mini", loaded.OpenAiReportModel);
+        Assert.Equal("gpt-6-luna", loaded.OpenAiReportModel);
 
         var prev = MeetingAssistant.Core.Localization.AppText.Language;
         try
