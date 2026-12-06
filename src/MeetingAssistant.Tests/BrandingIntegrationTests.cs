@@ -36,7 +36,7 @@ public sealed class BrandingIntegrationTests
             pixels.CopyPixels(new System.Windows.Int32Rect(0, 0, 1, 1), corner, 4, 0);
             Assert.Equal(0, corner[3]);
         }
-        using var resources = typeof(MeetingAssistant.Wpf.ViewModels.MainViewModel).Assembly.GetManifestResourceStream("MeetingAssistant.Wpf.g.resources")!;
+        using var resources = typeof(MeetingAssistant.Wpf.ViewModels.MainViewModel).Assembly.GetManifestResourceStream("MeetingAssistant.g.resources")!;
         using var reader = new System.Resources.ResourceReader(resources);
         var keys = reader.Cast<System.Collections.DictionaryEntry>().Select(e => e.Key.ToString()!.ToLowerInvariant()).ToArray();
         foreach (var name in new[] { "app.ico", "app-icon-128.png", "app-icon-256.png", "app-icon-512.png", "logo.baml" })
@@ -47,7 +47,7 @@ public sealed class BrandingIntegrationTests
     public void CompiledExecutableContainsAllSevenOriginalIconFrames()
     {
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
-        var executable = Path.Combine(Root, "src/MeetingAssistant.Wpf/bin", configuration, "net10.0-windows/MeetingAssistant.Wpf.exe");
+        var executable = Path.Combine(Root, "src/MeetingAssistant.Wpf/bin", configuration, "net10.0-windows/MeetingAssistant.exe");
         using var stream = File.OpenRead(executable);
         using var pe = new PEReader(stream);
         var rva = pe.PEHeaders.PEHeader!.ResourceTableDirectory.RelativeVirtualAddress;

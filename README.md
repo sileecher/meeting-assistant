@@ -83,10 +83,11 @@ flowchart LR
 
 ## Windows Installer & Build
 
-### End-User Installer (`win-x64`)
-- Run `MeetingAssistant-Setup-1.0.0-win-x64.exe` (Turkish & English Inno Setup 6 installer).
-- Per-user `x64` installation (`PrivilegesRequired=lowest`), Start Menu + optional Desktop shortcut, prerequisite checks for `.NET 10 Desktop Runtime (x64)` and `Visual C++ 2015–2022 Redistributable (x64)`.
+### End-User Installer (`win-x64`, Zero Manual Runtime Downloads)
+- Download and run **`MeetingAssistant-Setup-1.0.0-win-x64.exe`** (`72.86 MB`, Turkish & English Inno Setup 6 installer).
+- Bundles the self-contained **.NET 10 Desktop Runtime (`win-x64`)** and official Microsoft-signed **Visual C++ 2015–2022 Redistributable (`x64`, `14.44.35211.0`)** — installs VC++ automatically only when missing, requiring **zero manual runtime downloads**.
 - Upgrades and uninstallation preserve user data under `%LOCALAPPDATA%\MeetingAssistant` (`meetings.db`, recordings, models, DPAPI secrets).
+- Local AI models (Whisper & Sherpa-ONNX) remain separate, explicit downloads inside **Settings**.
 - *Note:* The installer is currently unsigned; Windows SmartScreen may prompt before first launch.
 
 ### Build from Source

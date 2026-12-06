@@ -6,7 +6,15 @@
     <UseWPF>true</UseWPF>
     <ApplicationIcon>Assets\Branding\app.ico</ApplicationIcon>
     <RootNamespace>MeetingAssistant.Wpf</RootNamespace>
-    <AssemblyName>MeetingAssistant.Wpf</AssemblyName>
+    <AssemblyName>MeetingAssistant</AssemblyName>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>Meeting Assistant</Product>
+    <AssemblyTitle>Meeting Assistant</AssemblyTitle>
+    <Description>Local-first Windows desktop assistant for meeting recording, offline Whisper transcription, local speaker diarization, and bilingual AI reporting.</Description>
+    <Company>Meeting Assistant</Company>
+    <Copyright>Copyright (c) 2026 Meeting Assistant</Copyright>
   </PropertyGroup>
 
   <ItemGroup>

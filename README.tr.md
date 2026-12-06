@@ -72,10 +72,10 @@ flowchart LR
 
 ## Windows Kurulumu ve Derleme
 
-### Son Kullanıcı Kurulum Paketi (`win-x64`)
-- `MeetingAssistant-Setup-1.0.0-win-x64.exe` (Türkçe ve İngilizce Inno Setup 6 kurulum sihirbazı) dosyasını çalıştırın.
-- Kullanıcı bazlı `x64` kurulum, Başlat Menüsü + isteğe bağlı Masaüstü kısayolu, `.NET 10 Desktop Runtime (x64)` ve `Visual C++ 2015–2022 Redistributable (x64)` önkoşul denetimi içerir.
-- Güncelleme ve kaldırma sırasında `%LOCALAPPDATA%\MeetingAssistant` altındaki kullanıcı verileri korunur.
+### Son Kullanıcı Kurulum Paketi (`win-x64`, Sıfır Ek Çalışma Zamanı Kurulumu)
+- **`MeetingAssistant-Setup-1.0.0-win-x64.exe`** (`72.86 MB`, Türkçe ve İngilizce Inno Setup 6 kurulum sihirbazı) dosyasını indirip çalıştırın.
+- Kendi kendine yeten **.NET 10 Desktop Runtime (`win-x64`)** ve resmi Microsoft imzalı **Visual C++ 2015–2022 Yeniden Dağıtılabilir (`x64`)** paketlerini birlikte içerir; VC++ yalnızca eksikse otomatik kurulur.
+- Güncelleme ve kaldırma sırasında `%LOCALAPPDATA%\MeetingAssistant` altındaki kullanıcı verileri korunur; yerel yapay zekâ modelleri **Ayarlar** ekranından ayrı ve isteğe bağlı indirilir.
 
 ### Kaynaktan Derleme
 

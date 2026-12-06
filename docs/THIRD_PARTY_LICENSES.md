@@ -14,3 +14,4 @@ Meeting Assistant relies on the following open-source libraries and models (no m
 | `Microsoft.Data.Sqlite` & `SQLitePCLRaw` | `10.0.15` | MIT / Apache-2.0 |
 | `CommunityToolkit.Mvvm` | `8.x` | MIT License |
 | `Inno Setup` (installer compiler) | `6.7.3` | Inno Setup License |
+| `Microsoft Visual C++ 2015–2022 Redistributable (x64)` | `14.44.35211.0` | Microsoft Visual Studio Redistributable License |
