@@ -15,6 +15,8 @@
     <Compile Include="../MeetingAssistant.Core/Localization/AppText.cs" Link="Production/AppText.cs" />
     <Compile Include="../MeetingAssistant.Core/Providers/IReportProvider.cs" Link="Production/IReportProvider.cs" />
     <Compile Include="../MeetingAssistant.Core/Providers/IAsyncSttProvider.cs" Link="Production/IAsyncSttProvider.cs" />
+    <Compile Include="../MeetingAssistant.Core/Providers/ISpeakerDiarizer.cs" Link="Production/ISpeakerDiarizer.cs" />
+    <Compile Include="../MeetingAssistant.Core/Pipeline/SpeakerDiarizationAligner.cs" Link="Production/SpeakerDiarizationAligner.cs" />
     <Compile Include="../MeetingAssistant.Core/Pipeline/TranscriptPostProcessor.cs" Link="Production/TranscriptPostProcessor.cs" />
     <Compile Include="../MeetingAssistant.Core/Pipeline/ReportValidator.cs" Link="Production/ReportValidator.cs" />
     <Compile Include="../MeetingAssistant.Core/Export/ReportExporter.cs" Link="Production/ReportExporter.cs" />

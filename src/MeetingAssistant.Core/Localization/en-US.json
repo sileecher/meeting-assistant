@@ -376,5 +376,15 @@
   "Local.ReviewFirst": "Transcribe locally and review the transcript before requesting analysis.",
   "Local.RuntimeUsed": "Transcribing locally with {0}…",
   "Local.SpeakerName": "Speaker name for manual assignment (1–120 characters)",
-  "Local.AssignSpeaker": "Assign speaker"
+  "Local.AssignSpeaker": "Assign speaker",
+  "Local.AutoDiarization": "Automatic local speaker separation (CPU, anonymous labels)",
+  "Local.Diarizing": "Running local speaker diarization…",
+  "Local.DiarizationInstalled": "Diarization models installed ({0} MB). Automatic separation is ready.",
+  "Local.DiarizationNotInstalled": "Diarization models not installed (~{0} MB). Without them, speakers remain unknown for manual assignment.",
+  "Local.DiarizationDownload": "Download diarization models",
+  "Local.DiarizationDelete": "Delete diarization models",
+  "Local.DiarizationDeleteConfirm": "Delete speaker diarization models? Audio and transcripts are preserved.",
+  "Local.DiarizationMissingModel": "Speaker diarization models are not installed. Speakers remain unknown.",
+  "Local.DiarizationInvalidModel": "Speaker diarization model is invalid or corrupted. Download it again in Settings.",
+  "Local.DiarizationFallbackMissingAudio": "Audio file not found for speaker diarization."
 }

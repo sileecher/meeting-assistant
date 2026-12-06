@@ -19,6 +19,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
     private readonly IMeetingRepository _repository;
     private readonly MediaFoundationEncoderService _encoder;
     private readonly IAsyncSttProvider _asyncStt;
+    private readonly ISpeakerDiarizer? _diarizer;
     private readonly TranscriptPostProcessor _postProcessor;
     private readonly IReportProvider _reportProvider;
     private readonly ReportValidator _validator;
@@ -43,13 +44,15 @@ public sealed class JobOrchestrator : IAsyncDisposable
         TranscriptPostProcessor postProcessor,
         IReportProvider reportProvider,
         ReportValidator validator,
-        ILogger<JobOrchestrator> logger)
+        ILogger<JobOrchestrator> logger,
+        ISpeakerDiarizer? diarizer = null)
     {
         _settings = settings;
         _secrets = secrets;
         _repository = repository;
         _encoder = encoder;
         _asyncStt = asyncStt;
+        _diarizer = diarizer;
         _postProcessor = postProcessor;
         _reportProvider = reportProvider;
         _validator = validator;
@@ -275,15 +278,42 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 streams.Add(new ChannelTokenStream(track.Channel, false, cached.Tokens));
                 continue;
             }
+            var audioPath = File.Exists(track.PcmPath) ? track.PcmPath : track.EncodedM4aPath!;
             var result = await _asyncStt.TranscribeAsync(
-                File.Exists(track.PcmPath) ? track.PcmPath : track.EncodedM4aPath!,
+                audioPath,
                 new AsyncSttOptions { Channel = track.Channel, Language = meeting.PreferredLanguage,
                     Glossary = JsonSerializer.Deserialize<StructuredGlossary>(meeting.GlossaryJson),
                     StageProgress = new Progress<string>(message => Notify(meeting, message)) },
                 new Progress<int>(p => Notify(meeting, AppText.Format("Local.Progress", p))), ct).ConfigureAwait(false);
+
+            var tokens = result.Tokens;
+            if (_settings.EnableAutomaticDiarization && _diarizer is not null && tokens.Count > 0)
+            {
+                var diarization = await _diarizer.DiarizeAsync(
+                    audioPath,
+                    new DiarizationOptions(
+                        ExpectedSpeakerCount: _settings.DiarizationExpectedSpeakers >= 2 ? _settings.DiarizationExpectedSpeakers : null,
+                        ClusterThreshold: _settings.DiarizationClusterThreshold,
+                        MaxThreads: _settings.LocalThreads),
+                    new Progress<string>(message => Notify(meeting, message)),
+                    ct).ConfigureAwait(false);
+
+                if (diarization.Succeeded && diarization.Segments.Count > 0)
+                {
+                    var aligned = SpeakerDiarizationAligner.Align(tokens, diarization.Segments, track.Channel);
+                    tokens = aligned.Tokens;
+                    result = result with { Tokens = tokens };
+                }
+                else if (!string.IsNullOrWhiteSpace(diarization.FallbackReason))
+                {
+                    _logger.LogInformation("Diarization fallback for {MeetingId}/{Channel}: {Reason}",
+                        meeting.Id, track.Channel, diarization.FallbackReason);
+                }
+            }
+
             await _repository.SaveTrackTranscriptAsync(meeting.Id, track.Channel, result, ct).ConfigureAwait(false);
             // Channel/source labels are not anonymous speaker diarization or real-world identity.
-            streams.Add(new ChannelTokenStream(track.Channel, false, result.Tokens));
+            streams.Add(new ChannelTokenStream(track.Channel, false, tokens));
         }
         return streams;
     }
