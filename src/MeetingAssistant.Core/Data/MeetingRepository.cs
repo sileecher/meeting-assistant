@@ -17,6 +17,16 @@ public interface IMeetingRepository
     Task UpdateExternalJobsJsonAsync(string meetingId, string externalJobsJson, CancellationToken ct = default);
     Task<MeetingRecord?> GetMeetingAsync(string meetingId, CancellationToken ct = default);
     Task<IReadOnlyList<MeetingRecord>> ListMeetingsAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<MeetingRecord>> SearchMeetingsAsync(
+        string? query = null,
+        MeetingStatus? statusFilter = null,
+        MeetingTypeKind? meetingTypeFilter = null,
+        bool sortAscending = false,
+        CancellationToken ct = default) => ListMeetingsAsync(ct);
+    Task RenameMeetingAsync(string meetingId, string newTitle, CancellationToken ct = default)
+        => Task.CompletedTask;
+    Task<bool> DeleteMeetingAsync(string meetingId, bool deleteRecordingDirectory = false, CancellationToken ct = default)
+        => Task.FromResult(false);
     Task<IReadOnlyList<MeetingRecord>> GetRecoverableMeetingsAsync(CancellationToken ct = default);
     Task<AsyncSttTranscriptResult?> GetTrackTranscriptAsync(string meetingId, AudioChannelKind channel, CancellationToken ct = default);
     Task SaveTrackTranscriptAsync(string meetingId, AudioChannelKind channel, AsyncSttTranscriptResult transcript, CancellationToken ct = default);
@@ -1018,6 +1028,106 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
             }
         }
         return new AggregateUsageSummary(total, succeeded, failed, inTok, outTok, reasTok, cachedTok, totTok, unknownUsage, hasCost ? costSum : null, currency);
+    }
+
+    public async Task<IReadOnlyList<MeetingRecord>> SearchMeetingsAsync(
+        string? query = null,
+        MeetingStatus? statusFilter = null,
+        MeetingTypeKind? meetingTypeFilter = null,
+        bool sortAscending = false,
+        CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        var conditions = new List<string>();
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            conditions.Add("""
+                (
+                    m.title LIKE $q ESCAPE '\'
+                    OR EXISTS (
+                        SELECT 1 FROM transcript_segments ts
+                        WHERE ts.meeting_id = m.id
+                          AND (ts.text LIKE $q ESCAPE '\' OR COALESCE(ts.edited_text, '') LIKE $q ESCAPE '\')
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM speakers sp
+                        WHERE sp.meeting_id = m.id AND sp.display_name LIKE $q ESCAPE '\'
+                    )
+                )
+                """);
+            var escaped = query.Trim().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+            cmd.Parameters.AddWithValue("$q", $"%{escaped}%");
+        }
+        if (statusFilter.HasValue)
+        {
+            conditions.Add("m.status = $status");
+            cmd.Parameters.AddWithValue("$status", statusFilter.Value.ToString());
+        }
+        if (meetingTypeFilter.HasValue)
+        {
+            conditions.Add("""
+                EXISTS (
+                    SELECT 1 FROM meeting_reports mr
+                    WHERE mr.meeting_id = m.id
+                      AND mr.id = (SELECT mr2.id FROM meeting_reports mr2 WHERE mr2.meeting_id = m.id ORDER BY mr2.version DESC, mr2.id DESC LIMIT 1)
+                      AND mr.meeting_type = $mtype
+                )
+                """);
+            cmd.Parameters.AddWithValue("$mtype", meetingTypeFilter.Value.ToString());
+        }
+        var whereClause = conditions.Count > 0 ? "WHERE " + string.Join(" AND ", conditions) : string.Empty;
+        var orderDir = sortAscending ? "ASC" : "DESC";
+        cmd.CommandText = $"SELECT m.* FROM meetings m {whereClause} ORDER BY m.meeting_date {orderDir}, m.created_at {orderDir};";
+
+        var list = new List<MeetingRecord>();
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await r.ReadAsync(ct).ConfigureAwait(false))
+            list.Add(ReadMeeting(r));
+        return list;
+    }
+
+    public async Task RenameMeetingAsync(string meetingId, string newTitle, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(meetingId)) throw new ArgumentException("Meeting ID is required.", nameof(meetingId));
+        if (string.IsNullOrWhiteSpace(newTitle)) throw new ArgumentException("Meeting title is required.", nameof(newTitle));
+        var trimmed = newTitle.Trim();
+        if (trimmed.Length > 200) trimmed = trimmed[..200];
+
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE meetings SET title = $title, updated_at = $at WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$title", trimmed);
+        cmd.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+        cmd.Parameters.AddWithValue("$id", meetingId);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<bool> DeleteMeetingAsync(string meetingId, bool deleteRecordingDirectory = false, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(meetingId) || Path.GetFileName(meetingId) != meetingId || meetingId is "." or "..")
+            throw new ArgumentException("Invalid meeting ID.", nameof(meetingId));
+
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM meetings WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", meetingId);
+        int affected = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+
+        if (affected > 0 && deleteRecordingDirectory)
+        {
+            var recordingsRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_dbPath))!, "recordings"));
+            var targetDir = Path.GetFullPath(Path.Combine(recordingsRoot, meetingId));
+            if (Directory.Exists(recordingsRoot) &&
+                (File.GetAttributes(recordingsRoot) & FileAttributes.ReparsePoint) == 0 &&
+                targetDir.StartsWith(recordingsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+                Directory.Exists(targetDir) &&
+                (File.GetAttributes(targetDir) & FileAttributes.ReparsePoint) == 0)
+            {
+                Directory.Delete(targetDir, recursive: true);
+            }
+        }
+        return affected > 0;
     }
 
     private static async Task UpsertSpeakerInternalAsync(SqliteConnection conn, SqliteTransaction tx, SpeakerRecord spk, CancellationToken ct)

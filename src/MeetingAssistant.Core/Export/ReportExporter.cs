@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using MeetingAssistant.Core.Models;
 
@@ -160,21 +161,105 @@ public sealed class ReportExporter
     public static string FormatTimestamp(long milliseconds) =>
         TimeSpan.FromMilliseconds(milliseconds).ToString(@"hh\:mm\:ss");
 
+    public const string JsonExportSchemaVersion = "meeting-export-v1";
+
+    private static readonly JsonSerializerOptions StructuredJsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
     public string BuildJson(
         MeetingRecord meeting,
         BilingualMeetingReport? report,
         IReadOnlyList<SpeakerRecord> speakers,
         IReadOnlyList<TranscriptSegment> segments,
-        bool isReportStale = false)
+        bool isReportStale = false,
+        MeetingReportRecord? reportMetadata = null,
+        bool includeExcludedSegments = true)
     {
+        var speakerMap = speakers.ToDictionary(s => s.Id);
+        var orderedSegments = segments
+            .Where(s => includeExcludedSegments || !s.IsExcludedFromReport)
+            .OrderBy(s => s.StartMs)
+            .ThenBy(s => s.SeqNo)
+            .ThenBy(s => s.Id)
+            .Select(s => new
+            {
+                id = s.Id,
+                seqNo = s.SeqNo,
+                speakerId = s.SpeakerId,
+                speakerName = speakerMap.GetValueOrDefault(s.SpeakerId)?.DisplayName ?? s.SpeakerId,
+                startMs = s.StartMs,
+                endMs = s.EndMs,
+                timestamp = FormatTimestamp(s.StartMs),
+                language = s.PrimaryLanguage,
+                isFiller = s.IsFiller,
+                excludedFromReport = s.IsExcludedFromReport,
+                text = s.EffectiveText
+            })
+            .ToArray();
+
         var bundle = new
         {
-            meeting,
-            speakers,
-            segments,
+            schemaVersion = JsonExportSchemaVersion,
+            exportedAtUtc = DateTimeOffset.UtcNow.ToString("O"),
+            meeting = new
+            {
+                id = meeting.Id,
+                title = meeting.Title,
+                meetingDate = meeting.MeetingDate.ToString("yyyy-MM-dd"),
+                durationMs = meeting.DurationMs,
+                status = meeting.Status.ToString(),
+                preferredLanguage = meeting.PreferredLanguage,
+                captureMode = meeting.CaptureMode.ToString()
+            },
+            speakers = speakers.Select(sp => new
+            {
+                id = sp.Id,
+                displayName = sp.DisplayName,
+                sourceChannel = sp.SourceChannel.ToString(),
+                totalDurationMs = sp.TotalDurationMs,
+                segmentCount = sp.SegmentCount,
+                needsReview = sp.NeedsReview,
+                isFiltered = sp.IsFiltered
+            }).ToArray(),
+            transcript = orderedSegments,
             report,
-            reportStale = isReportStale
+            reportStale = isReportStale,
+            analysisMetadata = reportMetadata is null ? null : new
+            {
+                version = reportMetadata.Version,
+                modelName = reportMetadata.ModelName,
+                analysisIdentity = reportMetadata.AnalysisIdentity,
+                inputTokens = reportMetadata.InputTokens,
+                outputTokens = reportMetadata.OutputTokens,
+                totalTokens = reportMetadata.TotalTokens,
+                cachedInputTokens = reportMetadata.CachedInputTokens,
+                estimatedCostAmount = reportMetadata.EstimatedCostAmount,
+                estimatedCostCurrency = reportMetadata.EstimatedCostCurrency,
+                estimatedCostBasis = reportMetadata.EstimatedCostBasis,
+                createdAtUtc = reportMetadata.CreatedAt.ToString("O")
+            }
         };
-        return JsonSerializer.Serialize(bundle, new JsonSerializerOptions { WriteIndented = true });
+        return JsonSerializer.Serialize(bundle, StructuredJsonOptions);
+    }
+
+    public static string BuildSafeFileName(string title, DateOnly meetingDate, string extension)
+    {
+        var ext = extension.StartsWith('.') ? extension : "." + extension;
+        var invalid = Path.GetInvalidFileNameChars().ToHashSet();
+        var clean = new string((title ?? string.Empty).Trim().Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim('_', ' ', '.');
+        if (string.IsNullOrWhiteSpace(clean)) clean = "meeting";
+        if (clean.Length > 64) clean = clean[..64].TrimEnd('_', ' ', '.');
+        return $"{meetingDate:yyyy-MM-dd}_{clean}{ext}";
+    }
+
+    public static async Task WriteUtf8FileAsync(string path, string content, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        await File.WriteAllTextAsync(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), ct).ConfigureAwait(false);
     }
 }
