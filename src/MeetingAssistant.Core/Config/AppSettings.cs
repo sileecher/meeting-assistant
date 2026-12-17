@@ -48,6 +48,7 @@ public sealed class AppSettings
 
     public string PreferredLanguage { get; set; } = "tr";
     public string ApplicationLanguage { get; set; } = "tr-TR";
+    public bool UseDarkTheme { get; set; }
     public string LocalUserDisplayName { get; set; } = "Ben";
     public bool EnableLiveTranslationByDefault { get; set; }
     // Legacy preference retained for settings compatibility; analysis always requires an explicit action.

@@ -301,6 +301,8 @@
   "UiCompareLanguages": "Türkçe / English karşılaştır",
   "AppearanceLanguage": "Görünüm ve Dil",
   "ApplicationLanguage": "Uygulama Dili",
+  "DarkTheme": "Koyu tema",
+  "ThemeSaveError": "Tema tercihi kaydedilemedi. {0}",
   "LanguageSaveError": "Dil tercihi kaydedilemedi. Önceki dil korunuyor: {0}",
   "Unspecified": "Belirtilmedi",
   "All": "Tümü",

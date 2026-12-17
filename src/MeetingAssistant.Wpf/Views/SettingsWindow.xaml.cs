@@ -1,5 +1,4 @@
 using System.Windows;
-using System.Windows.Media;
 using MeetingAssistant.Core.Audio;
 using MeetingAssistant.Core.Config;
 using MeetingAssistant.Core.Providers;
@@ -101,7 +100,7 @@ public partial class SettingsWindow : Window
     private static void SetKeyStatus(System.Windows.Controls.TextBlock label, bool hasKey)
     {
         label.Text = hasKey ? AppText.Get("Message205") : AppText.Get("Message206");
-        label.Foreground = new SolidColorBrush(hasKey ? Color.FromRgb(34, 197, 94) : Color.FromRgb(245, 158, 11));
+        label.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, hasKey ? "AccentGreen" : "AccentAmber");
     }
 
     private void OnMinSpkSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

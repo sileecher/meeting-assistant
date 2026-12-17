@@ -19,6 +19,7 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         var settings = AppSettings.LoadOrDefault();
+        Presentation.ThemeService.Apply(settings.UseDarkTheme);
         Presentation.LocalizationService.Instance.Apply(settings.ApplicationLanguage);
         base.OnStartup(e);
 

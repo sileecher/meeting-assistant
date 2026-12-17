@@ -3,8 +3,8 @@
     <Style TargetType="Window">
         <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
         <Setter Property="FontSize" Value="14"/>
-        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-        <Setter Property="Background" Value="{StaticResource BgPrimary}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="Background" Value="{DynamicResource BgPrimary}"/>
     </Style>
     <Style TargetType="TextBlock">
         <Setter Property="TextWrapping" Value="Wrap"/>
@@ -25,6 +25,6 @@
     </Style>
     <Style x:Key="SecondaryText" TargetType="TextBlock">
         <Setter Property="FontSize" Value="12"/>
-        <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextMuted}"/>
     </Style>
 </ResourceDictionary>

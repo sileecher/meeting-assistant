@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Data;
@@ -71,6 +72,30 @@ public partial class MainViewModel
         + (_activeRecordingMeeting?.TargetAppName is { } app ? $" · {app}" : "");
     public string ProviderSummary => AppText.Format("Message164", _settings.OpenAiReportModel);
     public string StorageDirectory => _settings.RecordingsDirectory;
+
+    public bool UseDarkTheme
+    {
+        get => _settings.UseDarkTheme;
+        set
+        {
+            if (value == _settings.UseDarkTheme) return;
+            var previous = _settings.UseDarkTheme;
+            _settings.UseDarkTheme = value;
+            try
+            {
+                _settings.Save();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _settings.UseDarkTheme = previous;
+                WarningBanner = AppText.Format("ThemeSaveError", ex.Message);
+                OnPropertyChanged();
+                return;
+            }
+            ThemeService.Apply(value);
+            OnPropertyChanged();
+        }
+    }
 
     private void InitializePresentation()
     {

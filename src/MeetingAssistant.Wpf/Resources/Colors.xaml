@@ -11,4 +11,8 @@
     <SolidColorBrush x:Key="AccentGreen" Color="#15803D"/>
     <SolidColorBrush x:Key="AccentAmber" Color="#B45309"/>
     <SolidColorBrush x:Key="AccentRed" Color="#DC2626"/>
+    <SolidColorBrush x:Key="BgError" Color="#FFF1F2"/>
+    <SolidColorBrush x:Key="BgInput" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="PrimaryFill" Color="#2563EB"/>
+    <SolidColorBrush x:Key="DestructiveFill" Color="#DC2626"/>
 </ResourceDictionary>

@@ -3,9 +3,9 @@
         <Setter Property="Padding" Value="16,9"/>
         <Setter Property="MinHeight" Value="36"/>
         <Setter Property="Margin" Value="0,0,8,8"/>
-        <Setter Property="Background" Value="{StaticResource BgPanel}"/>
-        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}"/>
+        <Setter Property="Background" Value="{DynamicResource BgPanel}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Template">
@@ -17,13 +17,13 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Frame" Property="Opacity" Value="0.8"/>
-                            <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource AccentBlue}"/>
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentBlue}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Frame" Property="Opacity" Value="0.6"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource AccentBlue}"/>
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentBlue}"/>
                             <Setter TargetName="Frame" Property="BorderThickness" Value="2"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
@@ -35,22 +35,22 @@
         </Setter>
     </Style>
     <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-        <Setter Property="Background" Value="{StaticResource AccentBlue}"/>
+        <Setter Property="Background" Value="{DynamicResource PrimaryFill}"/>
         <Setter Property="Foreground" Value="White"/>
-        <Setter Property="BorderBrush" Value="{StaticResource AccentBlueDark}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBlueDark}"/>
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="{StaticResource AccentBlueDark}"/>
+                <Setter Property="Background" Value="{DynamicResource AccentBlueDark}"/>
             </Trigger>
         </Style.Triggers>
     </Style>
     <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"/>
     <Style x:Key="DestructiveButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-        <Setter Property="Background" Value="{StaticResource AccentRed}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource AccentRed}"/>
+        <Setter Property="Background" Value="{DynamicResource DestructiveFill}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource DestructiveFill}"/>
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="{StaticResource AccentRed}"/>
+                <Setter Property="Background" Value="{DynamicResource DestructiveFill}"/>
             </Trigger>
         </Style.Triggers>
     </Style>

@@ -91,15 +91,33 @@ public sealed class BrandingIntegrationTests
     {
         var project = XDocument.Load(Path.Combine(Root, "src/MeetingAssistant.Wpf/MeetingAssistant.Wpf.csproj"));
         Assert.Contains(project.Descendants("ApplicationIcon"), x => x.Value.Replace('\\', '/') == "Assets/Branding/app.ico");
-        foreach (var file in Directory.GetFiles(Path.Combine(Root, "src/MeetingAssistant.Wpf/Views"), "*.xaml"))
+        var wpf = Path.Combine(Root, "src/MeetingAssistant.Wpf");
+        var resources = Path.Combine(wpf, "Resources");
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        string[] PaletteKeys(string file) => XDocument.Load(Path.Combine(resources, file)).Root!.Elements()
+            .Select(brush => brush.Attribute(xaml + "Key")!.Value).Order().ToArray();
+        var brushKeys = PaletteKeys("Colors.xaml");
+        Assert.Equal(brushKeys, PaletteKeys("Colors.Dark.xaml"));
+
+        var views = Directory.GetFiles(Path.Combine(wpf, "Views"), "*.xaml");
+        foreach (var file in views.Concat(Directory.GetFiles(resources, "*.xaml")))
         {
-            var text = File.ReadAllText(file);
-            var document = XDocument.Parse(text);
-            Assert.Contains("Assets/Branding/app.ico", document.Root!.Attribute("Icon")!.Value);
-            foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(text, @"\{DynamicResource ([^}]+)\}"))
+            var document = XDocument.Load(file);
+            if (views.Contains(file))
+                Assert.Contains("Assets/Branding/app.ico", document.Root!.Attribute("Icon")!.Value);
+            const string prefix = "{DynamicResource ";
+            foreach (var attribute in document.Descendants().Attributes().Where(a => a.Value.StartsWith(prefix, StringComparison.Ordinal)))
             {
-                Assert.False(string.IsNullOrWhiteSpace(AppText.Get(match.Groups[1].Value, "tr-TR")));
-                Assert.False(string.IsNullOrWhiteSpace(AppText.Get(match.Groups[1].Value, "en-US")));
+                var key = attribute.Value[prefix.Length..^1];
+                var property = attribute.Parent!.Attribute("Property")?.Value ?? attribute.Name.LocalName;
+                if (property is "Background" or "Foreground" or "BorderBrush" or "TextElement.Foreground"
+                    or "CaretBrush" or "Stroke" or "RowBackground" or "HorizontalGridLinesBrush")
+                {
+                    Assert.Contains(key, brushKeys);
+                    continue;
+                }
+                Assert.False(string.IsNullOrWhiteSpace(AppText.Get(key, "tr-TR")));
+                Assert.False(string.IsNullOrWhiteSpace(AppText.Get(key, "en-US")));
             }
         }
         foreach (var projectDirectory in new[] { "MeetingAssistant.Core", "MeetingAssistant.Wpf" })

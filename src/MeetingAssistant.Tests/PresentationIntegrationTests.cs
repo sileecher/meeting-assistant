@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -121,6 +122,9 @@ public class PresentationIntegrationTests
                 Assert.Equal(page, vm.CurrentPage);
                 Capture(window, "fixture-" + page.ToLowerInvariant());
             }
+            var lightBackground = window.Background;
+            var themeToggle = (CheckBox)window.FindName("DarkThemeToggle");
+            await VerifyDarkThemeAsync(window, vm, settings, themeToggle);
             vm.MeetingTitle = " ";
             await vm.StartCaptureCommand.ExecuteAsync(null);
             Assert.False(vm.IsRecording);
@@ -162,6 +166,8 @@ public class PresentationIntegrationTests
             Assert.Equal("Unspecified", vm.TaskAssignee);
             Assert.False(vm.TasksView.IsEmpty);
             Assert.Equal("Home", Application.Current.FindResource("UiAnaSayfa"));
+            Assert.Equal("Dark theme", themeToggle.Content);
+            Assert.True(themeToggle.IsChecked);
             Assert.Equal("Toplantı Özeti", vm.ReportSections[0].Title);
             Assert.Equal("en-US", JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(settings.SettingsJsonPath))!.ApplicationLanguage);
             vm.MeetingTitle = "";
@@ -184,6 +190,7 @@ public class PresentationIntegrationTests
                     { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000 };
                 settingsWindow.Show();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.Same(window.Background, settingsWindow.Background);
                 Capture(settingsWindow, language + "-settings-dialog");
                 var microphone = (System.Windows.Controls.ComboBox)settingsWindow.FindName("MicComboBox");
                 if (microphone.SelectedItem is MeetingAssistant.Core.Audio.AudioInputDeviceInfo selectedMicrophone)
@@ -194,10 +201,25 @@ public class PresentationIntegrationTests
                     { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000 };
                 confirmation.Show();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.Same(window.Background, confirmation.Background);
                 Capture(confirmation, language + "-confirmation");
                 confirmation.Close();
             }
             vm.ApplicationLanguage = "tr-TR";
+            themeToggle.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Assert.Same(lightBackground, window.Background);
+            Assert.False(AppSettings.LoadOrDefault(settings.SettingsJsonPath).UseDarkTheme);
+            using (File.Open(settings.SettingsJsonPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                themeToggle.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.False(vm.UseDarkTheme);
+                Assert.False(themeToggle.IsChecked);
+                Assert.Same(lightBackground, window.Background);
+                Assert.Contains("Tema tercihi", vm.WarningBanner);
+                vm.WarningBanner = null;
+            }
             Assert.Equal("Ana Sayfa", Application.Current.FindResource("UiAnaSayfa"));
             vm.ApplicationLanguage = "unsupported";
             Assert.Equal("tr-TR", vm.ApplicationLanguage);
@@ -368,6 +390,45 @@ public class PresentationIntegrationTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             if (Directory.Exists(settings.DataDirectory)) Directory.Delete(settings.DataDirectory, recursive: true);
         }
+    }
+
+    private static async Task VerifyDarkThemeAsync(MainWindow window, MainViewModel vm, AppSettings settings, CheckBox toggle)
+    {
+        var lightBackground = window.Background;
+        vm.NavigateCommand.Execute("Settings");
+        Assert.False(toggle.IsChecked);
+        Assert.Equal("Koyu tema", toggle.Content);
+        toggle.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert.True(vm.UseDarkTheme);
+        Assert.True(AppSettings.LoadOrDefault(settings.SettingsJsonPath).UseDarkTheme);
+        Assert.NotSame(lightBackground, window.Background);
+        Assert.Same(window.FindResource("BgPrimary"), window.Background);
+        Assert.Equal("Settings", vm.CurrentPage);
+
+        // The Fluent ToggleButton style can shrink the ComboBox hit area to its arrow.
+        var languagePicker = VisualChildren(window).OfType<ComboBox>()
+            .Single(c => System.Windows.Automation.AutomationProperties.GetAutomationId(c) == "ApplicationLanguage");
+        var dropDownButton = VisualChildren(languagePicker).OfType<System.Windows.Controls.Primitives.ToggleButton>().Single();
+        Assert.True(languagePicker.ActualWidth > 0);
+        Assert.Equal(languagePicker.ActualWidth, dropDownButton.ActualWidth, 1);
+        Capture(window, "dark-settings");
+
+        vm.NavigateCommand.Execute("History");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var history = VisualChildren(window).OfType<ListBox>().Single(list => list.IsVisible);
+        history.SelectedIndex = 0;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Capture(window, "dark-history");
+        vm.NavigateCommand.Execute("Detail");
+        vm.DetailTabIndex = 2;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Capture(window, "dark-report");
+        var taskGrid = VisualChildren(window).OfType<DataGrid>().Single(grid => grid.IsVisible);
+        taskGrid.BringIntoView();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Capture(window, "dark-report-tasks");
+        vm.DetailTabIndex = 0;
     }
 
     private static async Task WaitForAsync(Func<bool> predicate)

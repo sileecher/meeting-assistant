@@ -301,6 +301,8 @@
   "UiCompareLanguages": "Compare Türkçe / English",
   "AppearanceLanguage": "Appearance and Language",
   "ApplicationLanguage": "Application Language",
+  "DarkTheme": "Dark theme",
+  "ThemeSaveError": "Could not save the theme preference. {0}",
   "LanguageSaveError": "Could not save the language preference. The previous language is retained: {0}",
   "Unspecified": "Unspecified",
   "All": "All",

@@ -40,6 +40,7 @@ public sealed class PortableBehaviorTests
     {
         var old = JsonSerializer.Deserialize<AppSettings>("{\"PreferredLanguage\":\"en\",\"MaxMeetingMinutes\":45}")!;
         Assert.Equal("tr-TR", old.ApplicationLanguage);
+        Assert.False(old.UseDarkTheme);
         Assert.Equal("en", old.PreferredLanguage);
         Assert.Equal(45, old.MaxMeetingMinutes);
         Assert.Equal(expected, AppText.Normalize(language));
