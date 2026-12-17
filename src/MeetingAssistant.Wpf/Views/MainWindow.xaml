@@ -46,6 +46,9 @@
                     <Button AutomationProperties.AutomationId="AssignSegmentSpeakerCommand" Content="{DynamicResource Local.AssignSpeaker}" Command="{Binding DataContext.AssignSegmentSpeakerCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
                     <TextBlock Text="{Binding OriginalLanguage}" Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
                     <Button AutomationProperties.AutomationId="ToggleSegment" Content="{Binding ReportActionLabel}" IsEnabled="{Binding CanChangeReportInclusion}" Command="{Binding DataContext.ToggleSegmentInReportCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                    <Button AutomationProperties.AutomationId="SplitSegmentCommand" Content="{DynamicResource Transcript.Split}" Command="{Binding DataContext.SplitSegmentCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                    <Button AutomationProperties.AutomationId="MergeWithNextSegmentCommand" Content="{DynamicResource Transcript.MergeNext}" Command="{Binding DataContext.MergeWithNextSegmentCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                    <Button AutomationProperties.AutomationId="ToggleSegmentRedactedCommand" Content="{Binding RedactActionLabel}" Command="{Binding DataContext.ToggleSegmentRedactedCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
                 </WrapPanel>
                 <TextBlock Style="{StaticResource SecondaryText}">
                     <TextBlock.Text>
@@ -411,6 +414,8 @@
                             </WrapPanel>
                             <WrapPanel Margin="0,16,0,0">
                                 <Button AutomationProperties.AutomationId="TranscribeLocallyCommand" Content="{DynamicResource Local.Transcribe}" Command="{Binding TranscribeLocallyCommand}" IsEnabled="{Binding CanAnalyze}"/>
+                                <Button AutomationProperties.AutomationId="RediarizeSpeakersOnlyCommand" Content="{DynamicResource Local.Rediarize}" Command="{Binding RediarizeSpeakersOnlyCommand}" IsEnabled="{Binding CanAnalyze}"/>
+                                <Button AutomationProperties.AutomationId="ProcessWithSonioxCommand" Content="{DynamicResource Soniox.ProcessButton}" Command="{Binding ProcessWithSonioxCommand}" IsEnabled="{Binding CanAnalyze}"/>
                                 <Button AutomationProperties.AutomationId="RunOrRefreshAnalysisCommand" Content="{DynamicResource UiAnalizRapor}" Command="{Binding RunOrRefreshAnalysisCommand}" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding CanAnalyze}"/>
                                 <Button AutomationProperties.AutomationId="ExportMarkdownCommand" Content="{DynamicResource UiMarkdown}" Command="{Binding ExportMarkdownCommand}" IsEnabled="{Binding CanExport}"/>
                                 <Button AutomationProperties.AutomationId="ExportJsonCommand" Content="JSON" Command="{Binding ExportJsonCommand}" IsEnabled="{Binding CanExport}"/>
@@ -423,7 +428,7 @@
                             <Border Style="{StaticResource InformationCard}" Visibility="{Binding IsProcessing, Converter={StaticResource Ui}, ConverterParameter=Visible}">
                                 <StackPanel>
                                     <TextBlock Text="{Binding SelectedStatusText}" Style="{StaticResource CardHeading}"/>
-                                    <ProgressBar Style="{StaticResource LoadingState}"/>
+                                    <ProgressBar Height="8" Minimum="0" Maximum="100" Value="{Binding ProcessingProgressPercent}" IsIndeterminate="{Binding IsProcessingIndeterminate}" Margin="0,8"/>
                                     <TextBlock Text="{Binding ProcessingMessage}" Style="{StaticResource SecondaryText}"/>
                                     <Button AutomationProperties.AutomationId="CancelProcessingCommand" Content="{DynamicResource UiIptal}" Command="{Binding CancelProcessingCommand}"/>
                                 </StackPanel>
@@ -447,6 +452,8 @@
                                         <WrapPanel>
                                             <CheckBox AutomationProperties.AutomationId="HideFillers" Content="{DynamicResource UiDolguSozleriGizle}" IsChecked="{Binding HideFillers}"/>
                                             <CheckBox AutomationProperties.AutomationId="HideExcludedSpeech" Content="{DynamicResource UiRaporDsKonusmalarGizle}" IsChecked="{Binding HideExcludedSpeech}"/>
+                                            <CheckBox AutomationProperties.AutomationId="ShowReviewNeededOnly" Content="{DynamicResource Transcript.OnlyReviewNeeded}" IsChecked="{Binding ShowReviewNeededOnly}"/>
+                                            <Button AutomationProperties.AutomationId="UndoLastEditCommand" Content="{DynamicResource Transcript.UndoEdit}" Command="{Binding UndoLastEditCommand}" IsEnabled="{Binding HasUndoableEdit}"/>
                                         </WrapPanel>
                                         <TextBlock Text="{DynamicResource Local.SpeakerName}" Margin="0,4,0,0"/>
                                         <Grid>

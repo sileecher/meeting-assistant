@@ -18,7 +18,10 @@ public sealed record AsyncSttToken(
     long EndMs,
     string? Speaker,
     string? Language,
-    double Confidence);
+    double? Confidence = null,
+    TokenTimingPrecision TimingPrecision = TokenTimingPrecision.Segment,
+    int? Sequence = null,
+    IReadOnlyList<SegmentReviewReason>? ReviewHints = null);
 
 // The first field is retained for deserializing historical per-track database records.
 public sealed record AsyncSttTranscriptResult(

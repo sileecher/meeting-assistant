@@ -234,11 +234,26 @@ public partial class MainViewModel
     [RelayCommand] private void OpenEvidence(EvidenceCitation? evidence)
     {
         if (evidence is null || !HasLoadedMeeting()) return;
+        // Evidence links only resolve within the transcript version/run they were generated from.
+        if (!string.IsNullOrWhiteSpace(_loadedReport?.TranscriptRunId) &&
+            !string.IsNullOrWhiteSpace(SelectedMeeting?.ActiveTranscriptRunId) &&
+            !string.Equals(_loadedReport.TranscriptRunId, SelectedMeeting.ActiveTranscriptRunId, StringComparison.Ordinal))
+        {
+            WarningBanner = AppText.Get("Report.EvidenceVersionMismatch");
+            return;
+        }
         var segment = _allLoadedCaptions.FirstOrDefault(c => c.SegmentId == evidence.SegmentId);
-        if (segment is null) { WarningBanner = AppText.Get("Message168"); return; }
+        if (segment is null ||
+            (!_loadedReport!.WasMasked && !string.IsNullOrWhiteSpace(evidence.Quote) &&
+             !segment.OriginalText.Contains(evidence.Quote, StringComparison.Ordinal)))
+        {
+            WarningBanner = AppText.Get("Message168");
+            return;
+        }
         TranscriptSearchQuery = "";
         HideFillers = false;
         HideExcludedSpeech = false;
+        ShowReviewNeededOnly = false;
         DetailTabIndex = 0;
         EvidenceSegmentRequested?.Invoke(this, segment);
         PlaySegment(segment);
@@ -312,8 +327,8 @@ public partial class MainViewModel
             item?.Unverified == true ? AppText.Get("Message174") : "", item?.Evidence ?? new());
         string Heading(string key) => AppText.Get(key, en ? "en-US" : "tr-TR");
         void Add(string key, IEnumerable<ReportRow> rows) => sections.Add(new(Heading(key), rows.ToArray(), key == "ReportActions"));
-        Add("ReportSummary", new[] { Row(r.ExecutiveSummary) });
-        Add("ReportTopics", r.Topics.SelectMany(t => new[] { new ReportRow(Text(t.Title) + "\n" + Text(t.Summary), "", "", "", Array.Empty<EvidenceCitation>()) }
+        Add("ReportSummary", new[] { new ReportRow(Text(r.ExecutiveSummary), "", "", "", r.ExecutiveSummaryEvidence) });
+        Add("ReportTopics", r.Topics.SelectMany(t => new[] { new ReportRow(Text(t.Title) + "\n" + Text(t.Summary), "", "", t.Unverified ? AppText.Get("Report.SemanticCheckRequired") : "", t.Evidence) }
             .Concat(t.Viewpoints.Select(v => Row(new LocalizedText { Tr = v.SpeakerName + ": " + v.Stance.Tr, En = v.SpeakerName + ": " + v.Stance.En }, v)))));
         Add("ReportDecisions", r.Decisions.Select(d => Row(d.Text, d)));
         Add("ReportActions", r.ActionItems.Select(a => ActionRow(a, en)));

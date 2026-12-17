@@ -62,6 +62,70 @@ public interface IMeetingRepository
         => Task.FromResult<IReadOnlyList<AnalysisAttemptRecord>>(Array.Empty<AnalysisAttemptRecord>());
     Task<AggregateUsageSummary> GetAggregateUsageSummaryAsync(CancellationToken ct = default)
         => Task.FromResult(new AggregateUsageSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, null, null));
+
+    // Phase 2: Manual editing, undo, versioned runs, and content-addressed caches
+    Task<(long FirstId, long SecondId)> SplitSegmentAsync(string meetingId, long segmentId, int splitTextIndex, long? splitTimeMs = null, CancellationToken ct = default)
+        => throw new NotSupportedException();
+    Task<long> MergeSegmentsAsync(string meetingId, long firstSegmentId, long secondSegmentId, CancellationToken ct = default)
+        => throw new NotSupportedException();
+    Task SetSegmentRedactedAsync(string meetingId, long segmentId, bool redacted, string? redactedText = null, CancellationToken ct = default)
+        => Task.CompletedTask;
+    Task<bool> UndoLastTranscriptEditAsync(string meetingId, CancellationToken ct = default)
+        => Task.FromResult(false);
+    Task<bool> HasUndoableTranscriptEditAsync(string meetingId, CancellationToken ct = default)
+        => Task.FromResult(false);
+
+    Task CreateTranscriptRunAsync(TranscriptRunRecord run, CancellationToken ct = default)
+        => Task.CompletedTask;
+    Task UpdateTranscriptRunStatusAsync(string runId, string status, bool? isActive = null, CancellationToken ct = default)
+        => Task.CompletedTask;
+    Task<IReadOnlyList<TranscriptRunRecord>> GetTranscriptRunsAsync(string meetingId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<TranscriptRunRecord>>(Array.Empty<TranscriptRunRecord>());
+    Task SaveTranscriptVersionSnapshotAsync(string runId, string meetingId, IReadOnlyList<SpeakerRecord> speakers, IReadOnlyList<TranscriptSegment> segments, CancellationToken ct = default)
+        => Task.CompletedTask;
+    Task<MeetingTranscript?> GetTranscriptVersionSnapshotAsync(string runId, CancellationToken ct = default)
+        => Task.FromResult<MeetingTranscript?>(null);
+    Task PromoteTranscriptRunAsync(string meetingId, string runId, IReadOnlyList<SpeakerRecord> speakers, IReadOnlyList<TranscriptSegment> segments, CancellationToken ct = default)
+        => ReplaceSpeakersAndSegmentsAsync(meetingId, TranscriptSourceMode.AsyncRefined, speakers, segments, ct);
+    Task<bool> RollbackToTranscriptRunAsync(string meetingId, string targetRunId, CancellationToken ct = default)
+        => Task.FromResult(false);
+
+    Task<RawTrackTranscriptCacheEntry?> GetRawTrackTranscriptCacheAsync(string cacheKey, CancellationToken ct = default)
+        => Task.FromResult<RawTrackTranscriptCacheEntry?>(null);
+    Task<RawTrackTranscriptCacheEntry?> GetLatestRawTrackTranscriptCacheAsync(string meetingId, AudioChannelKind channel, string? provider = null, CancellationToken ct = default)
+        => Task.FromResult<RawTrackTranscriptCacheEntry?>(null);
+    Task SaveRawTrackTranscriptCacheAsync(RawTrackTranscriptCacheEntry entry, CancellationToken ct = default)
+        => Task.CompletedTask;
+    Task<DiarizationCacheEntry?> GetDiarizationCacheAsync(string cacheKey, CancellationToken ct = default)
+        => Task.FromResult<DiarizationCacheEntry?>(null);
+    Task SaveDiarizationCacheAsync(DiarizationCacheEntry entry, CancellationToken ct = default)
+        => Task.CompletedTask;
+
+    // Phase 3: Persistent remote job lifecycle & cleanup tracking (survives local meeting deletion)
+    Task UpsertRemoteJobAsync(RemoteJobRecord job, CancellationToken ct = default)
+        => Task.CompletedTask;
+    Task<RemoteJobRecord?> GetRemoteJobAsync(string jobId, CancellationToken ct = default)
+        => Task.FromResult<RemoteJobRecord?>(null);
+    Task<IReadOnlyList<RemoteJobRecord>> GetRemoteJobsForMeetingAsync(string meetingId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<RemoteJobRecord>>(Array.Empty<RemoteJobRecord>());
+    Task<IReadOnlyList<RemoteJobRecord>> GetPendingRemoteJobsAsync(CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<RemoteJobRecord>>(Array.Empty<RemoteJobRecord>());
+
+    // Phase 5: Opt-in local voice profile encrypted storage and safe speaker suggestion lifecycle
+    Task UpsertVoiceProfileAsync(StoredVoiceProfileRow profile, CancellationToken ct = default)
+        => Task.CompletedTask;
+    Task<IReadOnlyList<StoredVoiceProfileRow>> ListVoiceProfilesAsync(CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<StoredVoiceProfileRow>>(Array.Empty<StoredVoiceProfileRow>());
+    Task SetVoiceProfileEnabledAsync(string profileId, bool enabled, CancellationToken ct = default)
+        => Task.CompletedTask;
+    Task DeleteVoiceProfileAsync(string profileId, CancellationToken ct = default)
+        => Task.CompletedTask;
+    Task SetSpeakerProfileSuggestionAsync(string meetingId, string speakerId, string profileId, string suggestedName, CancellationToken ct = default)
+        => Task.CompletedTask;
+    Task AcceptSpeakerProfileSuggestionAsync(string meetingId, string speakerId, string profileId, string displayName, CancellationToken ct = default)
+        => Task.CompletedTask;
+    Task RejectSpeakerProfileSuggestionAsync(string meetingId, string speakerId, CancellationToken ct = default)
+        => Task.CompletedTask;
 }
 
 /// <summary>
@@ -90,12 +154,21 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         find.CommandText = "SELECT id FROM speakers WHERE meeting_id = $mid AND display_name = $name AND source_channel = $channel AND merged_into_speaker_id IS NULL LIMIT 1;";
         find.Parameters.AddWithValue("$mid", meetingId); find.Parameters.AddWithValue("$name", displayName); find.Parameters.AddWithValue("$channel", channel);
         var speakerId = await find.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+        await RecordUndoSnapshotInternalAsync(conn, tx, meetingId, "AssignSegmentSpeaker", ct).ConfigureAwait(false);
         if (speakerId is null)
         {
             speakerId = Guid.NewGuid().ToString("N");
             await UpsertSpeakerInternalAsync(conn, tx, new SpeakerRecord { Id = speakerId, MeetingId = meetingId,
                 SourceChannel = Enum.Parse<AudioChannelKind>(channel), RawLabel = "manual_" + speakerId,
-                DisplayName = displayName, NeedsReview = false }, ct).ConfigureAwait(false);
+                AutomaticRawLabel = "manual_" + speakerId,
+                DisplayName = displayName, VerifiedDisplayName = displayName, NeedsReview = false }, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            await using var verifyCmd = conn.CreateCommand(); verifyCmd.Transaction = tx;
+            verifyCmd.CommandText = "UPDATE speakers SET verified_display_name = $name, needs_review = 0 WHERE id = $sid;";
+            verifyCmd.Parameters.AddWithValue("$name", displayName); verifyCmd.Parameters.AddWithValue("$sid", speakerId);
+            await verifyCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         await using var update = conn.CreateCommand(); update.Transaction = tx;
         update.CommandText = "UPDATE transcript_segments SET speaker_id = $speaker WHERE id = $sid AND meeting_id = $mid;";
@@ -331,6 +404,168 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
             cmd.CommandText = "ALTER TABLE analysis_attempts ADD COLUMN failure_codes_json TEXT;";
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
+
+        // Phase 1-3 idempotent schema extensions
+        var meetingExtraColumns = new (string Name, string Definition)[]
+        {
+            ("is_meeting_date_verified", "INTEGER NOT NULL DEFAULT 0"),
+            ("active_transcript_run_id", "TEXT")
+        };
+        foreach (var (colName, colDef) in meetingExtraColumns)
+        {
+            if (!await HasColumnAsync(conn, tx, "meetings", colName, ct).ConfigureAwait(false))
+            {
+                cmd.CommandText = $"ALTER TABLE meetings ADD COLUMN {colName} {colDef};";
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        var speakerExtraColumns = new (string Name, string Definition)[]
+        {
+            ("automatic_raw_label", "TEXT"),
+            ("suggested_profile_name", "TEXT"),
+            ("verified_display_name", "TEXT"),
+            ("run_id", "TEXT")
+        };
+        foreach (var (colName, colDef) in speakerExtraColumns)
+        {
+            if (!await HasColumnAsync(conn, tx, "speakers", colName, ct).ConfigureAwait(false))
+            {
+                cmd.CommandText = $"ALTER TABLE speakers ADD COLUMN {colName} {colDef};";
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        var segmentExtraColumns = new (string Name, string Definition)[]
+        {
+            ("run_id", "TEXT"),
+            ("stable_segment_key", "TEXT"),
+            ("source_tokens_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("review_reasons_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("is_redacted", "INTEGER NOT NULL DEFAULT 0")
+        };
+        foreach (var (colName, colDef) in segmentExtraColumns)
+        {
+            if (!await HasColumnAsync(conn, tx, "transcript_segments", colName, ct).ConfigureAwait(false))
+            {
+                cmd.CommandText = $"ALTER TABLE transcript_segments ADD COLUMN {colName} {colDef};";
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        var voiceProfileExtraColumns = new (string Name, string Definition)[]
+        {
+            ("encrypted_payload", "BLOB"),
+            ("model_version", "TEXT NOT NULL DEFAULT ''"),
+            ("is_enabled", "INTEGER NOT NULL DEFAULT 1"),
+            ("sample_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("created_at", "TEXT")
+        };
+        foreach (var (colName, colDef) in voiceProfileExtraColumns)
+        {
+            if (!await HasColumnAsync(conn, tx, "voice_profiles", colName, ct).ConfigureAwait(false))
+            {
+                cmd.CommandText = $"ALTER TABLE voice_profiles ADD COLUMN {colName} {colDef};";
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        // Repair legacy double-prefixed unknown speakers and ensure unknown speakers always require review.
+        cmd.CommandText = """
+            UPDATE speakers
+            SET raw_label = 'speaker_unknown',
+                automatic_raw_label = COALESCE(automatic_raw_label, 'speaker_unknown'),
+                needs_review = 1
+            WHERE LOWER(raw_label) IN ('unknown', 'speaker_unknown', 'speaker_speaker_unknown');
+
+            CREATE TABLE IF NOT EXISTS transcript_runs (
+                run_id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+                version_number INTEGER NOT NULL,
+                provider TEXT NOT NULL,
+                model_version TEXT NOT NULL,
+                source_channel TEXT NOT NULL,
+                operation_kind TEXT NOT NULL,
+                trigger_action TEXT NOT NULL,
+                based_on_run_id TEXT,
+                effective_options_json TEXT NOT NULL DEFAULT '{}',
+                status TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                completed_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_runs_meeting ON transcript_runs(meeting_id, version_number DESC);
+
+            CREATE TABLE IF NOT EXISTS transcript_version_snapshots (
+                run_id TEXT PRIMARY KEY REFERENCES transcript_runs(run_id) ON DELETE CASCADE,
+                meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+                speakers_json TEXT NOT NULL,
+                segments_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS raw_stt_cache (
+                cache_key TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+                source_channel TEXT NOT NULL,
+                audio_hash TEXT NOT NULL,
+                prep_version TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                model_version TEXT NOT NULL,
+                language TEXT NOT NULL,
+                effective_options_json TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_raw_stt_meeting_channel ON raw_stt_cache(meeting_id, source_channel, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS diarization_cache (
+                cache_key TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+                source_channel TEXT NOT NULL,
+                raw_transcript_cache_key TEXT NOT NULL,
+                diarization_model TEXT NOT NULL,
+                cluster_threshold REAL NOT NULL,
+                expected_speaker_count INTEGER,
+                segments_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS transcript_edit_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+                action_kind TEXT NOT NULL,
+                before_speakers_json TEXT NOT NULL,
+                before_segments_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_edit_history_meeting ON transcript_edit_history(meeting_id, id DESC);
+
+            CREATE TABLE IF NOT EXISTS remote_jobs (
+                id TEXT PRIMARY KEY,
+                meeting_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                source_channel TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                state TEXT NOT NULL,
+                cleanup_state TEXT NOT NULL,
+                remote_file_id TEXT,
+                remote_transcription_id TEXT,
+                client_reference_id TEXT NOT NULL,
+                consent_fingerprint TEXT NOT NULL,
+                model_version TEXT NOT NULL,
+                language_hints_json TEXT NOT NULL DEFAULT '[]',
+                audio_duration_ms INTEGER NOT NULL DEFAULT 0,
+                transcription_deleted INTEGER NOT NULL DEFAULT 0,
+                file_deleted INTEGER NOT NULL DEFAULT 0,
+                last_error_code TEXT,
+                last_error_message TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_remote_jobs_meeting ON remote_jobs(meeting_id, updated_at DESC);
+            """;
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 
@@ -355,17 +590,22 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
                 id, title, meeting_date, capture_mode, local_multi_speaker, target_app_name,
                 live_translation_enabled, preferred_language, status, transcript_source, stt_provider,
                 external_jobs_json, audio_tracks_json, playback_audio_path, duration_ms,
-                glossary_json, audio_settings_json, retry_count, error_message, created_at, updated_at
+                glossary_json, audio_settings_json, retry_count, error_message,
+                is_meeting_date_verified, active_transcript_run_id, created_at, updated_at
             ) VALUES (
                 $id, $title, $meeting_date, $capture_mode, $local_multi_speaker, $target_app_name,
                 $live_translation_enabled, $preferred_language, $status, $transcript_source, $stt_provider,
                 $external_jobs_json, $audio_tracks_json, $playback_audio_path, $duration_ms,
-                $glossary_json, $audio_settings_json, $retry_count, $error_message, $created_at, $updated_at
+                $glossary_json, $audio_settings_json, $retry_count, $error_message,
+                $is_date_verified, $active_run_id, $created_at, $updated_at
             )
             ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
+                meeting_date = excluded.meeting_date,
+                preferred_language = excluded.preferred_language,
                 status = excluded.status,
                 transcript_source = COALESCE(excluded.transcript_source, meetings.transcript_source),
+                stt_provider = excluded.stt_provider,
                 external_jobs_json = excluded.external_jobs_json,
                 audio_tracks_json = excluded.audio_tracks_json,
                 playback_audio_path = excluded.playback_audio_path,
@@ -374,6 +614,8 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
                 audio_settings_json = excluded.audio_settings_json,
                 retry_count = excluded.retry_count,
                 error_message = excluded.error_message,
+                is_meeting_date_verified = excluded.is_meeting_date_verified,
+                active_transcript_run_id = COALESCE(excluded.active_transcript_run_id, meetings.active_transcript_run_id),
                 updated_at = excluded.updated_at;
             """;
 
@@ -396,6 +638,8 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         cmd.Parameters.AddWithValue("$audio_settings_json", meeting.AudioSettingsJson);
         cmd.Parameters.AddWithValue("$retry_count", meeting.RetryCount);
         cmd.Parameters.AddWithValue("$error_message", (object?)meeting.ErrorMessage ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$is_date_verified", meeting.IsMeetingDateVerified ? 1 : 0);
+        cmd.Parameters.AddWithValue("$active_run_id", (object?)meeting.ActiveTranscriptRunId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$created_at", meeting.CreatedAt.ToString("O"));
         cmd.Parameters.AddWithValue("$updated_at", meeting.UpdatedAt.ToString("O"));
 
@@ -526,32 +770,7 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
 
         foreach (var seg in segments)
         {
-            await using var ins = conn.CreateCommand();
-            ins.Transaction = tx;
-            ins.CommandText = """
-                INSERT INTO transcript_segments (
-                    meeting_id, speaker_id, source_mode, seq_no, start_ms, end_ms,
-                    primary_language, languages_json, is_filler, excluded_from_report, text, edited_text
-                ) VALUES (
-                    $mid, $sid, $mode, $seq, $st, $en, $lang, $langs, $filler, $excluded, $txt, $edit
-                );
-                SELECT last_insert_rowid();
-                """;
-            ins.Parameters.AddWithValue("$mid", meetingId);
-            ins.Parameters.AddWithValue("$sid", seg.SpeakerId);
-            ins.Parameters.AddWithValue("$mode", mode.ToString());
-            ins.Parameters.AddWithValue("$seq", seg.SeqNo);
-            ins.Parameters.AddWithValue("$st", seg.StartMs);
-            ins.Parameters.AddWithValue("$en", seg.EndMs);
-            ins.Parameters.AddWithValue("$lang", seg.PrimaryLanguage);
-            ins.Parameters.AddWithValue("$langs", seg.LanguagesJson);
-            ins.Parameters.AddWithValue("$filler", seg.IsFiller ? 1 : 0);
-            ins.Parameters.AddWithValue("$excluded", seg.IsExcludedFromReport ? 1 : 0);
-            ins.Parameters.AddWithValue("$txt", seg.Text);
-            ins.Parameters.AddWithValue("$edit", (object?)seg.EditedText ?? DBNull.Value);
-
-            var idObj = await ins.ExecuteScalarAsync(ct).ConfigureAwait(false);
-            seg.Id = Convert.ToInt64(idObj);
+            await InsertSegmentInternalAsync(conn, tx, meetingId, mode, seg, ct).ConfigureAwait(false);
         }
 
         await using (var selectFinal = conn.CreateCommand())
@@ -653,21 +872,39 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await r.ReadAsync(ct).ConfigureAwait(false))
         {
+            var rawLabel = Pipeline.SpeakerLabelNormalizer.NormalizeRawLabel(
+                r.GetString(r.GetOrdinal("raw_label")),
+                isSingleLocalUser: string.Equals(r.GetString(r.GetOrdinal("raw_label")), Pipeline.SpeakerLabelNormalizer.LocalUserRawLabel, StringComparison.Ordinal));
+            var verifiedName = TryGetNullableString(r, "verified_display_name");
+            var displayName = string.IsNullOrWhiteSpace(verifiedName)
+                ? Pipeline.SpeakerLabelNormalizer.NormalizeLegacyDisplayName(
+                    r.GetString(r.GetOrdinal("display_name")),
+                    rawLabel,
+                    Enum.Parse<AudioChannelKind>(r.GetString(r.GetOrdinal("source_channel"))),
+                    list.Count + 1)
+                : r.GetString(r.GetOrdinal("display_name"));
+            bool needsReview = r.GetInt32(r.GetOrdinal("needs_review")) == 1
+                || (Pipeline.SpeakerLabelNormalizer.IsUnknownLabel(rawLabel) && string.IsNullOrWhiteSpace(verifiedName));
+
             list.Add(new SpeakerRecord
             {
                 Id = r.GetString(r.GetOrdinal("id")),
                 MeetingId = r.GetString(r.GetOrdinal("meeting_id")),
                 SourceChannel = Enum.Parse<AudioChannelKind>(r.GetString(r.GetOrdinal("source_channel"))),
-                RawLabel = r.GetString(r.GetOrdinal("raw_label")),
-                DisplayName = r.GetString(r.GetOrdinal("display_name")),
+                RawLabel = rawLabel,
+                DisplayName = displayName,
                 TotalDurationMs = r.GetInt64(r.GetOrdinal("total_duration_ms")),
                 SegmentCount = r.GetInt32(r.GetOrdinal("segment_count")),
                 IsFiltered = r.GetInt32(r.GetOrdinal("is_filtered")) == 1,
-                NeedsReview = r.GetInt32(r.GetOrdinal("needs_review")) == 1,
+                NeedsReview = needsReview,
                 MergedIntoSpeakerId = r.IsDBNull(r.GetOrdinal("merged_into_speaker_id")) ? null : r.GetString(r.GetOrdinal("merged_into_speaker_id")),
                 VoiceProfileId = r.IsDBNull(r.GetOrdinal("voice_profile_id")) ? null : r.GetString(r.GetOrdinal("voice_profile_id")),
                 SampleStartMs = r.GetInt64(r.GetOrdinal("sample_start_ms")),
-                SampleEndMs = r.GetInt64(r.GetOrdinal("sample_end_ms"))
+                SampleEndMs = r.GetInt64(r.GetOrdinal("sample_end_ms")),
+                AutomaticRawLabel = TryGetNullableString(r, "automatic_raw_label"),
+                SuggestedProfileName = TryGetNullableString(r, "suggested_profile_name"),
+                VerifiedDisplayName = verifiedName,
+                RunId = TryGetNullableString(r, "run_id")
             });
         }
         return list;
@@ -708,7 +945,12 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
                 IsFiller = r.GetInt32(r.GetOrdinal("is_filler")) == 1,
                 IsExcludedFromReport = r.GetInt32(r.GetOrdinal("excluded_from_report")) == 1,
                 Text = r.GetString(r.GetOrdinal("text")),
-                EditedText = r.IsDBNull(r.GetOrdinal("edited_text")) ? null : r.GetString(r.GetOrdinal("edited_text"))
+                EditedText = r.IsDBNull(r.GetOrdinal("edited_text")) ? null : r.GetString(r.GetOrdinal("edited_text")),
+                RunId = TryGetNullableString(r, "run_id"),
+                StableSegmentKey = TryGetNullableString(r, "stable_segment_key"),
+                SourceTokensJson = TryGetNullableString(r, "source_tokens_json") ?? "[]",
+                ReviewReasonsJson = TryGetNullableString(r, "review_reasons_json") ?? "[]",
+                IsRedacted = TryGetInt32(r, "is_redacted") == 1
             });
         }
         return list;
@@ -747,11 +989,25 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         if (string.IsNullOrWhiteSpace(newDisplayName) || newDisplayName.Trim().Length > 120)
             throw new ArgumentException(AppText.Get("Local.SpeakerName"), nameof(newDisplayName));
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+        string? meetingId = null;
+        await using (var find = conn.CreateCommand())
+        {
+            find.Transaction = tx;
+            find.CommandText = "SELECT meeting_id FROM speakers WHERE id = $id;";
+            find.Parameters.AddWithValue("$id", speakerId);
+            meetingId = await find.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+        }
+        if (meetingId is not null)
+            await RecordUndoSnapshotInternalAsync(conn, tx, meetingId, "RenameSpeaker", ct).ConfigureAwait(false);
+
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE speakers SET display_name = $name, needs_review = 0 WHERE id = $id;";
+        cmd.Transaction = tx;
+        cmd.CommandText = "UPDATE speakers SET display_name = $name, verified_display_name = $name, needs_review = 0 WHERE id = $id;";
         cmd.Parameters.AddWithValue("$id", speakerId);
         cmd.Parameters.AddWithValue("$name", newDisplayName.Trim());
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 
     public async Task MergeSpeakerAsync(string sourceSpeakerId, string targetSpeakerId, CancellationToken ct = default)
@@ -826,12 +1082,16 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
     public async Task SetSegmentExcludedAsync(string meetingId, long segmentId, bool excluded, CancellationToken ct = default)
     {
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await RecordUndoSnapshotInternalAsync(conn, tx, meetingId, excluded ? "ExcludeSegment" : "IncludeSegment", ct).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = "UPDATE transcript_segments SET excluded_from_report = $excluded WHERE id = $id AND meeting_id = $mid;";
         cmd.Parameters.AddWithValue("$excluded", excluded ? 1 : 0);
         cmd.Parameters.AddWithValue("$id", segmentId);
         cmd.Parameters.AddWithValue("$mid", meetingId);
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 
     public async Task SaveReportAsync(MeetingReportRecord report, CancellationToken ct = default)
@@ -1057,7 +1317,10 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
                     OR EXISTS (
                         SELECT 1 FROM transcript_segments ts
                         WHERE ts.meeting_id = m.id
-                          AND (ts.text LIKE $q ESCAPE '\' OR COALESCE(ts.edited_text, '') LIKE $q ESCAPE '\')
+                          AND (
+                              (COALESCE(ts.is_redacted, 0) = 0 AND (ts.text LIKE $q ESCAPE '\' OR COALESCE(ts.edited_text, '') LIKE $q ESCAPE '\'))
+                              OR (COALESCE(ts.is_redacted, 0) = 1 AND COALESCE(ts.edited_text, '') LIKE $q ESCAPE '\')
+                          )
                     )
                     OR EXISTS (
                         SELECT 1 FROM speakers sp
@@ -1147,11 +1410,14 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
             INSERT INTO speakers (
                 id, meeting_id, source_channel, raw_label, display_name,
                 total_duration_ms, segment_count, is_filtered, needs_review, merged_into_speaker_id,
-                voice_profile_id, sample_start_ms, sample_end_ms
+                voice_profile_id, sample_start_ms, sample_end_ms,
+                automatic_raw_label, suggested_profile_name, verified_display_name, run_id
             ) VALUES (
-                $id, $mid, $ch, $raw, $name, $dur, $cnt, $flt, $review, $mrg, $vp, $ss, $se
+                $id, $mid, $ch, $raw, $name, $dur, $cnt, $flt, $review, $mrg, $vp, $ss, $se,
+                $autoRaw, $suggested, $verified, $runId
             )
             ON CONFLICT(id) DO UPDATE SET
+                raw_label = excluded.raw_label,
                 display_name = excluded.display_name,
                 total_duration_ms = excluded.total_duration_ms,
                 segment_count = excluded.segment_count,
@@ -1159,7 +1425,11 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
                 needs_review = excluded.needs_review,
                 merged_into_speaker_id = excluded.merged_into_speaker_id,
                 sample_start_ms = excluded.sample_start_ms,
-                sample_end_ms = excluded.sample_end_ms;
+                sample_end_ms = excluded.sample_end_ms,
+                automatic_raw_label = COALESCE(excluded.automatic_raw_label, speakers.automatic_raw_label),
+                suggested_profile_name = excluded.suggested_profile_name,
+                verified_display_name = excluded.verified_display_name,
+                run_id = COALESCE(excluded.run_id, speakers.run_id);
             """;
         cmd.Parameters.AddWithValue("$id", spk.Id);
         cmd.Parameters.AddWithValue("$mid", spk.MeetingId);
@@ -1174,7 +1444,1092 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         cmd.Parameters.AddWithValue("$vp", (object?)spk.VoiceProfileId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$ss", spk.SampleStartMs);
         cmd.Parameters.AddWithValue("$se", spk.SampleEndMs);
+        cmd.Parameters.AddWithValue("$autoRaw", (object?)spk.AutomaticRawLabel ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$suggested", (object?)spk.SuggestedProfileName ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$verified", (object?)spk.VerifiedDisplayName ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$runId", (object?)spk.RunId ?? DBNull.Value);
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task InsertSegmentInternalAsync(
+        SqliteConnection conn, SqliteTransaction tx, string meetingId, TranscriptSourceMode mode, TranscriptSegment seg, CancellationToken ct)
+    {
+        await using var ins = conn.CreateCommand();
+        ins.Transaction = tx;
+        ins.CommandText = """
+            INSERT INTO transcript_segments (
+                meeting_id, speaker_id, source_mode, seq_no, start_ms, end_ms,
+                primary_language, languages_json, is_filler, excluded_from_report, text, edited_text,
+                run_id, stable_segment_key, source_tokens_json, review_reasons_json, is_redacted
+            ) VALUES (
+                $mid, $sid, $mode, $seq, $st, $en, $lang, $langs, $filler, $excluded, $txt, $edit,
+                $runId, $stableKey, $srcTok, $reasons, $redacted
+            );
+            SELECT last_insert_rowid();
+            """;
+        ins.Parameters.AddWithValue("$mid", meetingId);
+        ins.Parameters.AddWithValue("$sid", seg.SpeakerId);
+        ins.Parameters.AddWithValue("$mode", mode.ToString());
+        ins.Parameters.AddWithValue("$seq", seg.SeqNo);
+        ins.Parameters.AddWithValue("$st", seg.StartMs);
+        ins.Parameters.AddWithValue("$en", seg.EndMs);
+        ins.Parameters.AddWithValue("$lang", seg.PrimaryLanguage);
+        ins.Parameters.AddWithValue("$langs", seg.LanguagesJson);
+        ins.Parameters.AddWithValue("$filler", seg.IsFiller ? 1 : 0);
+        ins.Parameters.AddWithValue("$excluded", seg.IsExcludedFromReport ? 1 : 0);
+        ins.Parameters.AddWithValue("$txt", seg.Text);
+        ins.Parameters.AddWithValue("$edit", (object?)seg.EditedText ?? DBNull.Value);
+        ins.Parameters.AddWithValue("$runId", (object?)seg.RunId ?? DBNull.Value);
+        ins.Parameters.AddWithValue("$stableKey", (object?)seg.StableSegmentKey ?? DBNull.Value);
+        ins.Parameters.AddWithValue("$srcTok", seg.SourceTokensJson ?? "[]");
+        ins.Parameters.AddWithValue("$reasons", seg.ReviewReasonsJson ?? "[]");
+        ins.Parameters.AddWithValue("$redacted", seg.IsRedacted ? 1 : 0);
+
+        var idObj = await ins.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        seg.Id = Convert.ToInt64(idObj);
+    }
+
+    private static async Task RecalculateSpeakerStatsInternalAsync(SqliteConnection conn, SqliteTransaction tx, string meetingId, CancellationToken ct)
+    {
+        await using var stats = conn.CreateCommand();
+        stats.Transaction = tx;
+        stats.CommandText = """
+            UPDATE speakers SET
+              total_duration_ms = COALESCE((SELECT SUM(MAX(0, end_ms-start_ms)) FROM transcript_segments WHERE speaker_id = speakers.id AND is_filler = 0 AND source_mode = (SELECT COALESCE(transcript_source, 'Realtime') FROM meetings WHERE id = $mid)),0),
+              segment_count = (SELECT COUNT(*) FROM transcript_segments WHERE speaker_id = speakers.id AND is_filler = 0 AND source_mode = (SELECT COALESCE(transcript_source, 'Realtime') FROM meetings WHERE id = $mid)),
+              sample_start_ms = COALESCE((SELECT start_ms FROM transcript_segments WHERE speaker_id = speakers.id AND is_filler = 0 AND source_mode = (SELECT COALESCE(transcript_source, 'Realtime') FROM meetings WHERE id = $mid) ORDER BY start_ms, seq_no LIMIT 1),0),
+              sample_end_ms = COALESCE((SELECT MIN(end_ms, start_ms + 5000) FROM transcript_segments WHERE speaker_id = speakers.id AND is_filler = 0 AND source_mode = (SELECT COALESCE(transcript_source, 'Realtime') FROM meetings WHERE id = $mid) ORDER BY start_ms, seq_no LIMIT 1),0)
+            WHERE meeting_id = $mid;
+            """;
+        stats.Parameters.AddWithValue("$mid", meetingId);
+        await stats.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task RecordUndoSnapshotInternalAsync(SqliteConnection conn, SqliteTransaction tx, string meetingId, string actionKind, CancellationToken ct)
+    {
+        var speakers = await ReadAllSpeakersInternalAsync(conn, tx, meetingId, ct).ConfigureAwait(false);
+        var segments = await ReadSegmentsAsync(conn, tx, meetingId, ct).ConfigureAwait(false);
+        if (segments.Count == 0 && speakers.Count == 0)
+            return;
+
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO transcript_edit_history (meeting_id, action_kind, before_speakers_json, before_segments_json, created_at)
+            VALUES ($mid, $kind, $spk, $seg, $at);
+            """;
+        cmd.Parameters.AddWithValue("$mid", meetingId);
+        cmd.Parameters.AddWithValue("$kind", actionKind);
+        cmd.Parameters.AddWithValue("$spk", JsonSerializer.Serialize(speakers));
+        cmd.Parameters.AddWithValue("$seg", JsonSerializer.Serialize(segments));
+        cmd.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task<List<SpeakerRecord>> ReadAllSpeakersInternalAsync(
+        SqliteConnection conn, SqliteTransaction? tx, string meetingId, CancellationToken ct)
+    {
+        var list = new List<SpeakerRecord>();
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT * FROM speakers WHERE meeting_id = $mid ORDER BY id;";
+        cmd.Parameters.AddWithValue("$mid", meetingId);
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await r.ReadAsync(ct).ConfigureAwait(false))
+        {
+            list.Add(new SpeakerRecord
+            {
+                Id = r.GetString(r.GetOrdinal("id")),
+                MeetingId = r.GetString(r.GetOrdinal("meeting_id")),
+                SourceChannel = Enum.Parse<AudioChannelKind>(r.GetString(r.GetOrdinal("source_channel"))),
+                RawLabel = r.GetString(r.GetOrdinal("raw_label")),
+                DisplayName = r.GetString(r.GetOrdinal("display_name")),
+                TotalDurationMs = r.GetInt64(r.GetOrdinal("total_duration_ms")),
+                SegmentCount = r.GetInt32(r.GetOrdinal("segment_count")),
+                IsFiltered = r.GetInt32(r.GetOrdinal("is_filtered")) == 1,
+                NeedsReview = r.GetInt32(r.GetOrdinal("needs_review")) == 1,
+                MergedIntoSpeakerId = r.IsDBNull(r.GetOrdinal("merged_into_speaker_id")) ? null : r.GetString(r.GetOrdinal("merged_into_speaker_id")),
+                VoiceProfileId = r.IsDBNull(r.GetOrdinal("voice_profile_id")) ? null : r.GetString(r.GetOrdinal("voice_profile_id")),
+                SampleStartMs = r.GetInt64(r.GetOrdinal("sample_start_ms")),
+                SampleEndMs = r.GetInt64(r.GetOrdinal("sample_end_ms")),
+                AutomaticRawLabel = TryGetNullableString(r, "automatic_raw_label"),
+                SuggestedProfileName = TryGetNullableString(r, "suggested_profile_name"),
+                VerifiedDisplayName = TryGetNullableString(r, "verified_display_name"),
+                RunId = TryGetNullableString(r, "run_id")
+            });
+        }
+        return list;
+    }
+
+    public async Task<(long FirstId, long SecondId)> SplitSegmentAsync(
+        string meetingId, long segmentId, int splitTextIndex, long? splitTimeMs = null, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        var segments = await ReadSegmentsAsync(conn, tx, meetingId, ct).ConfigureAwait(false);
+        var idx = segments.ToList().FindIndex(s => s.Id == segmentId);
+        if (idx < 0)
+            throw new InvalidOperationException("Segment not found.");
+
+        var seg = segments[idx];
+        var effective = seg.EffectiveText;
+        if (splitTextIndex <= 0 || splitTextIndex >= effective.Length)
+            throw new ArgumentOutOfRangeException(nameof(splitTextIndex));
+
+        var leftText = effective[..splitTextIndex].Trim();
+        var rightText = effective[splitTextIndex..].Trim();
+        if (string.IsNullOrEmpty(leftText) || string.IsNullOrEmpty(rightText))
+            throw new ArgumentException("Split must produce two non-empty segments.", nameof(splitTextIndex));
+
+        await RecordUndoSnapshotInternalAsync(conn, tx, meetingId, "SplitSegment", ct).ConfigureAwait(false);
+
+        long duration = Math.Max(0, seg.EndMs - seg.StartMs);
+        long computedMid = splitTimeMs.HasValue
+            ? Math.Clamp(splitTimeMs.Value, seg.StartMs, seg.EndMs)
+            : seg.StartMs + (long)Math.Round(duration * ((double)splitTextIndex / effective.Length));
+
+        // Update original segment as left half
+        await using (var upd = conn.CreateCommand())
+        {
+            upd.Transaction = tx;
+            upd.CommandText = """
+                UPDATE transcript_segments
+                SET end_ms = $endMs,
+                    text = CASE WHEN edited_text IS NULL THEN $left ELSE text END,
+                    edited_text = CASE WHEN edited_text IS NOT NULL THEN $left ELSE NULL END
+                WHERE id = $id AND meeting_id = $mid;
+                """;
+            upd.Parameters.AddWithValue("$endMs", computedMid);
+            upd.Parameters.AddWithValue("$left", leftText);
+            upd.Parameters.AddWithValue("$id", seg.Id);
+            upd.Parameters.AddWithValue("$mid", meetingId);
+            await upd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        // Shift subsequent sequence numbers
+        await using (var shift = conn.CreateCommand())
+        {
+            shift.Transaction = tx;
+            shift.CommandText = """
+                UPDATE transcript_segments
+                SET seq_no = seq_no + 1
+                WHERE meeting_id = $mid AND source_mode = $mode AND seq_no > $seq;
+                """;
+            shift.Parameters.AddWithValue("$mid", meetingId);
+            shift.Parameters.AddWithValue("$mode", seg.SourceMode.ToString());
+            shift.Parameters.AddWithValue("$seq", seg.SeqNo);
+            await shift.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        var rightSeg = new TranscriptSegment
+        {
+            MeetingId = meetingId,
+            SpeakerId = seg.SpeakerId,
+            SourceMode = seg.SourceMode,
+            SeqNo = seg.SeqNo + 1,
+            StartMs = computedMid,
+            EndMs = seg.EndMs,
+            PrimaryLanguage = seg.PrimaryLanguage,
+            LanguagesJson = seg.LanguagesJson,
+            IsFiller = false,
+            IsExcludedFromReport = seg.IsExcludedFromReport,
+            Text = rightText,
+            EditedText = seg.EditedText is not null ? rightText : null,
+            RunId = seg.RunId,
+            StableSegmentKey = Guid.NewGuid().ToString("N")[..16],
+            SourceTokensJson = seg.SourceTokensJson,
+            ReviewReasonsJson = seg.ReviewReasonsJson,
+            IsRedacted = seg.IsRedacted
+        };
+        await InsertSegmentInternalAsync(conn, tx, meetingId, seg.SourceMode, rightSeg, ct).ConfigureAwait(false);
+        await RecalculateSpeakerStatsInternalAsync(conn, tx, meetingId, ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return (seg.Id, rightSeg.Id);
+    }
+
+    public async Task<long> MergeSegmentsAsync(
+        string meetingId, long firstSegmentId, long secondSegmentId, CancellationToken ct = default)
+    {
+        if (firstSegmentId == secondSegmentId)
+            throw new InvalidOperationException("Cannot merge a segment with itself.");
+
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        var ordered = (await ReadSegmentsAsync(conn, tx, meetingId, ct).ConfigureAwait(false)).ToList();
+        int i1 = ordered.FindIndex(s => s.Id == firstSegmentId);
+        int i2 = ordered.FindIndex(s => s.Id == secondSegmentId);
+        if (i1 < 0 || i2 < 0 || Math.Abs(i1 - i2) != 1)
+            throw new InvalidOperationException("Only adjacent segments in the same meeting can be merged.");
+
+        var first = ordered[Math.Min(i1, i2)];
+        var second = ordered[Math.Max(i1, i2)];
+
+        await RecordUndoSnapshotInternalAsync(conn, tx, meetingId, "MergeSegments", ct).ConfigureAwait(false);
+
+        var combinedText = $"{first.Text.Trim()} {second.Text.Trim()}".Trim();
+        bool combinedExcluded = first.IsExcludedFromReport || second.IsExcludedFromReport;
+        bool combinedRedacted = first.IsRedacted || second.IsRedacted;
+        string? combinedEdited = combinedRedacted
+            ? "[REDACTED]"
+            : (first.EditedText is not null || second.EditedText is not null)
+                ? $"{first.EffectiveText.Trim()} {second.EffectiveText.Trim()}".Trim()
+                : null;
+
+        var combinedReasons = new SortedSet<SegmentReviewReason>(first.GetReviewReasons());
+        foreach (var r in second.GetReviewReasons())
+            combinedReasons.Add(r);
+
+        await using (var upd = conn.CreateCommand())
+        {
+            upd.Transaction = tx;
+            upd.CommandText = """
+                UPDATE transcript_segments
+                SET start_ms = $st, end_ms = $en, text = $txt, edited_text = $edit,
+                    excluded_from_report = $excl, is_redacted = $red, review_reasons_json = $reasons
+                WHERE id = $id AND meeting_id = $mid;
+                """;
+            upd.Parameters.AddWithValue("$st", Math.Min(first.StartMs, second.StartMs));
+            upd.Parameters.AddWithValue("$en", Math.Max(first.EndMs, second.EndMs));
+            upd.Parameters.AddWithValue("$txt", combinedText);
+            upd.Parameters.AddWithValue("$edit", (object?)combinedEdited ?? DBNull.Value);
+            upd.Parameters.AddWithValue("$excl", combinedExcluded ? 1 : 0);
+            upd.Parameters.AddWithValue("$red", combinedRedacted ? 1 : 0);
+            upd.Parameters.AddWithValue("$reasons", combinedReasons.Count == 0 ? "[]" : JsonSerializer.Serialize(combinedReasons.ToArray()));
+            upd.Parameters.AddWithValue("$id", first.Id);
+            upd.Parameters.AddWithValue("$mid", meetingId);
+            await upd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await using (var del = conn.CreateCommand())
+        {
+            del.Transaction = tx;
+            del.CommandText = "DELETE FROM transcript_segments WHERE id = $id AND meeting_id = $mid;";
+            del.Parameters.AddWithValue("$id", second.Id);
+            del.Parameters.AddWithValue("$mid", meetingId);
+            await del.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await RecalculateSpeakerStatsInternalAsync(conn, tx, meetingId, ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return first.Id;
+    }
+
+    public async Task SetSegmentRedactedAsync(
+        string meetingId, long segmentId, bool redacted, string? redactedText = null, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await RecordUndoSnapshotInternalAsync(conn, tx, meetingId, redacted ? "RedactSegment" : "UnredactSegment", ct).ConfigureAwait(false);
+
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        if (redacted)
+        {
+            cmd.CommandText = """
+                UPDATE transcript_segments
+                SET is_redacted = 1, excluded_from_report = 1, edited_text = $edit
+                WHERE id = $id AND meeting_id = $mid;
+                """;
+            cmd.Parameters.AddWithValue("$edit", string.IsNullOrWhiteSpace(redactedText) ? "[REDACTED]" : redactedText.Trim());
+        }
+        else
+        {
+            cmd.CommandText = """
+                UPDATE transcript_segments
+                SET is_redacted = 0, edited_text = NULL
+                WHERE id = $id AND meeting_id = $mid;
+                """;
+        }
+        cmd.Parameters.AddWithValue("$id", segmentId);
+        cmd.Parameters.AddWithValue("$mid", meetingId);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<bool> HasUndoableTranscriptEditAsync(string meetingId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM transcript_edit_history WHERE meeting_id = $mid;";
+        cmd.Parameters.AddWithValue("$mid", meetingId);
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false)) > 0;
+    }
+
+    public async Task<bool> UndoLastTranscriptEditAsync(string meetingId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        long historyId;
+        string speakersJson;
+        string segmentsJson;
+        await using (var sel = conn.CreateCommand())
+        {
+            sel.Transaction = tx;
+            sel.CommandText = """
+                SELECT id, before_speakers_json, before_segments_json
+                FROM transcript_edit_history
+                WHERE meeting_id = $mid
+                ORDER BY id DESC LIMIT 1;
+                """;
+            sel.Parameters.AddWithValue("$mid", meetingId);
+            await using var r = await sel.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (!await r.ReadAsync(ct).ConfigureAwait(false))
+                return false;
+            historyId = r.GetInt64(0);
+            speakersJson = r.GetString(1);
+            segmentsJson = r.GetString(2);
+        }
+
+        var speakers = JsonSerializer.Deserialize<List<SpeakerRecord>>(speakersJson) ?? new();
+        var segments = JsonSerializer.Deserialize<List<TranscriptSegment>>(segmentsJson) ?? new();
+        var mode = segments.FirstOrDefault()?.SourceMode ?? TranscriptSourceMode.AsyncRefined;
+
+        await RestoreTranscriptStateInternalAsync(conn, tx, meetingId, mode, speakers, segments, preserveIds: true, ct).ConfigureAwait(false);
+
+        await using (var del = conn.CreateCommand())
+        {
+            del.Transaction = tx;
+            del.CommandText = "DELETE FROM transcript_edit_history WHERE id = $id;";
+            del.Parameters.AddWithValue("$id", historyId);
+            await del.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return true;
+    }
+
+    private static async Task RestoreTranscriptStateInternalAsync(
+        SqliteConnection conn,
+        SqliteTransaction tx,
+        string meetingId,
+        TranscriptSourceMode mode,
+        IReadOnlyList<SpeakerRecord> speakers,
+        IReadOnlyList<TranscriptSegment> segments,
+        bool preserveIds,
+        CancellationToken ct)
+    {
+        await using (var delSeg = conn.CreateCommand())
+        {
+            delSeg.Transaction = tx;
+            delSeg.CommandText = "DELETE FROM transcript_segments WHERE meeting_id = $mid AND source_mode = $mode;";
+            delSeg.Parameters.AddWithValue("$mid", meetingId);
+            delSeg.Parameters.AddWithValue("$mode", mode.ToString());
+            await delSeg.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        foreach (var spk in speakers)
+            await UpsertSpeakerInternalAsync(conn, tx, spk, ct).ConfigureAwait(false);
+
+        foreach (var seg in segments)
+        {
+            if (preserveIds && seg.Id > 0)
+            {
+                await using var ins = conn.CreateCommand();
+                ins.Transaction = tx;
+                ins.CommandText = """
+                    INSERT INTO transcript_segments (
+                        id, meeting_id, speaker_id, source_mode, seq_no, start_ms, end_ms,
+                        primary_language, languages_json, is_filler, excluded_from_report, text, edited_text,
+                        run_id, stable_segment_key, source_tokens_json, review_reasons_json, is_redacted
+                    ) VALUES (
+                        $id, $mid, $sid, $mode, $seq, $st, $en, $lang, $langs, $filler, $excluded, $txt, $edit,
+                        $runId, $stableKey, $srcTok, $reasons, $redacted
+                    );
+                    """;
+                ins.Parameters.AddWithValue("$id", seg.Id);
+                ins.Parameters.AddWithValue("$mid", meetingId);
+                ins.Parameters.AddWithValue("$sid", seg.SpeakerId);
+                ins.Parameters.AddWithValue("$mode", mode.ToString());
+                ins.Parameters.AddWithValue("$seq", seg.SeqNo);
+                ins.Parameters.AddWithValue("$st", seg.StartMs);
+                ins.Parameters.AddWithValue("$en", seg.EndMs);
+                ins.Parameters.AddWithValue("$lang", seg.PrimaryLanguage);
+                ins.Parameters.AddWithValue("$langs", seg.LanguagesJson);
+                ins.Parameters.AddWithValue("$filler", seg.IsFiller ? 1 : 0);
+                ins.Parameters.AddWithValue("$excluded", seg.IsExcludedFromReport ? 1 : 0);
+                ins.Parameters.AddWithValue("$txt", seg.Text);
+                ins.Parameters.AddWithValue("$edit", (object?)seg.EditedText ?? DBNull.Value);
+                ins.Parameters.AddWithValue("$runId", (object?)seg.RunId ?? DBNull.Value);
+                ins.Parameters.AddWithValue("$stableKey", (object?)seg.StableSegmentKey ?? DBNull.Value);
+                ins.Parameters.AddWithValue("$srcTok", seg.SourceTokensJson ?? "[]");
+                ins.Parameters.AddWithValue("$reasons", seg.ReviewReasonsJson ?? "[]");
+                ins.Parameters.AddWithValue("$redacted", seg.IsRedacted ? 1 : 0);
+                await ins.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await InsertSegmentInternalAsync(conn, tx, meetingId, mode, seg, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    public async Task CreateTranscriptRunAsync(TranscriptRunRecord run, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+        if (run.VersionNumber <= 0)
+        {
+            await using var verCmd = conn.CreateCommand();
+            verCmd.Transaction = tx;
+            verCmd.CommandText = "SELECT COALESCE(MAX(version_number), 0) + 1 FROM transcript_runs WHERE meeting_id = $mid;";
+            verCmd.Parameters.AddWithValue("$mid", run.MeetingId);
+            run.VersionNumber = Convert.ToInt32(await verCmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
+        }
+
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO transcript_runs (
+                run_id, meeting_id, version_number, provider, model_version, source_channel,
+                operation_kind, trigger_action, based_on_run_id, effective_options_json,
+                status, is_active, created_at, completed_at
+            ) VALUES (
+                $rid, $mid, $ver, $prov, $model, $ch, $op, $trig, $based, $opts, $status, $active, $cat, $comp
+            );
+            """;
+        cmd.Parameters.AddWithValue("$rid", run.RunId);
+        cmd.Parameters.AddWithValue("$mid", run.MeetingId);
+        cmd.Parameters.AddWithValue("$ver", run.VersionNumber);
+        cmd.Parameters.AddWithValue("$prov", run.Provider);
+        cmd.Parameters.AddWithValue("$model", run.ModelVersion);
+        cmd.Parameters.AddWithValue("$ch", run.SourceChannel);
+        cmd.Parameters.AddWithValue("$op", run.OperationKind.ToString());
+        cmd.Parameters.AddWithValue("$trig", run.TriggerAction);
+        cmd.Parameters.AddWithValue("$based", (object?)run.BasedOnRunId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$opts", run.EffectiveOptionsJson ?? "{}");
+        cmd.Parameters.AddWithValue("$status", run.Status);
+        cmd.Parameters.AddWithValue("$active", run.IsActive ? 1 : 0);
+        cmd.Parameters.AddWithValue("$cat", run.CreatedAt.ToString("O"));
+        cmd.Parameters.AddWithValue("$comp", (object?)run.CompletedAt?.ToString("O") ?? DBNull.Value);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task UpdateTranscriptRunStatusAsync(string runId, string status, bool? isActive = null, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE transcript_runs
+            SET status = $status,
+                is_active = COALESCE($active, is_active),
+                completed_at = CASE WHEN $status IN ('Completed', 'Failed', 'Cancelled', 'Promoted') THEN $now ELSE completed_at END
+            WHERE run_id = $rid;
+            """;
+        cmd.Parameters.AddWithValue("$rid", runId);
+        cmd.Parameters.AddWithValue("$status", status);
+        cmd.Parameters.AddWithValue("$active", isActive.HasValue ? (isActive.Value ? 1 : 0) : DBNull.Value);
+        cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<TranscriptRunRecord>> GetTranscriptRunsAsync(string meetingId, CancellationToken ct = default)
+    {
+        var list = new List<TranscriptRunRecord>();
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT * FROM transcript_runs WHERE meeting_id = $mid ORDER BY version_number DESC, created_at DESC;";
+        cmd.Parameters.AddWithValue("$mid", meetingId);
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await r.ReadAsync(ct).ConfigureAwait(false))
+        {
+            list.Add(new TranscriptRunRecord
+            {
+                RunId = r.GetString(r.GetOrdinal("run_id")),
+                MeetingId = r.GetString(r.GetOrdinal("meeting_id")),
+                VersionNumber = r.GetInt32(r.GetOrdinal("version_number")),
+                Provider = r.GetString(r.GetOrdinal("provider")),
+                ModelVersion = r.GetString(r.GetOrdinal("model_version")),
+                SourceChannel = r.GetString(r.GetOrdinal("source_channel")),
+                OperationKind = Enum.TryParse<JobOperationKind>(r.GetString(r.GetOrdinal("operation_kind")), out var op) ? op : JobOperationKind.LocalTranscribe,
+                TriggerAction = r.GetString(r.GetOrdinal("trigger_action")),
+                BasedOnRunId = TryGetNullableString(r, "based_on_run_id"),
+                EffectiveOptionsJson = r.GetString(r.GetOrdinal("effective_options_json")),
+                Status = r.GetString(r.GetOrdinal("status")),
+                IsActive = r.GetInt32(r.GetOrdinal("is_active")) == 1,
+                CreatedAt = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("created_at"))),
+                CompletedAt = TryGetNullableString(r, "completed_at") is { } comp ? DateTimeOffset.Parse(comp) : null
+            });
+        }
+        return list;
+    }
+
+    public async Task SaveTranscriptVersionSnapshotAsync(
+        string runId, string meetingId, IReadOnlyList<SpeakerRecord> speakers, IReadOnlyList<TranscriptSegment> segments, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await SaveSnapshotInternalAsync(conn, null, runId, meetingId, speakers, segments, ct).ConfigureAwait(false);
+    }
+
+    private static async Task SaveSnapshotInternalAsync(
+        SqliteConnection conn, SqliteTransaction? tx, string runId, string meetingId,
+        IReadOnlyList<SpeakerRecord> speakers, IReadOnlyList<TranscriptSegment> segments, CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO transcript_version_snapshots (run_id, meeting_id, speakers_json, segments_json, created_at)
+            VALUES ($rid, $mid, $spk, $seg, $at)
+            ON CONFLICT(run_id) DO UPDATE SET speakers_json = excluded.speakers_json, segments_json = excluded.segments_json;
+            """;
+        cmd.Parameters.AddWithValue("$rid", runId);
+        cmd.Parameters.AddWithValue("$mid", meetingId);
+        cmd.Parameters.AddWithValue("$spk", JsonSerializer.Serialize(speakers));
+        cmd.Parameters.AddWithValue("$seg", JsonSerializer.Serialize(segments));
+        cmd.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<MeetingTranscript?> GetTranscriptVersionSnapshotAsync(string runId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT speakers_json, segments_json FROM transcript_version_snapshots WHERE run_id = $rid;";
+        cmd.Parameters.AddWithValue("$rid", runId);
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await r.ReadAsync(ct).ConfigureAwait(false))
+            return null;
+        var speakers = JsonSerializer.Deserialize<List<SpeakerRecord>>(r.GetString(0)) ?? new();
+        var segments = JsonSerializer.Deserialize<List<TranscriptSegment>>(r.GetString(1)) ?? new();
+        return new MeetingTranscript(speakers, segments);
+    }
+
+    public async Task PromoteTranscriptRunAsync(
+        string meetingId, string runId, IReadOnlyList<SpeakerRecord> speakers, IReadOnlyList<TranscriptSegment> segments, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        // Archive previous active state into its snapshot before replacing active rows.
+        string? prevRunId = null;
+        await using (var prevCmd = conn.CreateCommand())
+        {
+            prevCmd.Transaction = tx;
+            prevCmd.CommandText = "SELECT active_transcript_run_id FROM meetings WHERE id = $mid;";
+            prevCmd.Parameters.AddWithValue("$mid", meetingId);
+            prevRunId = await prevCmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+        }
+        var currentSpeakers = await ReadAllSpeakersInternalAsync(conn, tx, meetingId, ct).ConfigureAwait(false);
+        var currentSegments = await ReadSegmentsAsync(conn, tx, meetingId, ct).ConfigureAwait(false);
+        if (currentSegments.Count > 0)
+        {
+            if (string.IsNullOrWhiteSpace(prevRunId))
+            {
+                prevRunId = "legacy_" + Guid.NewGuid().ToString("N")[..12];
+                await using var insPrev = conn.CreateCommand();
+                insPrev.Transaction = tx;
+                insPrev.CommandText = """
+                    INSERT OR IGNORE INTO transcript_runs (
+                        run_id, meeting_id, version_number, provider, model_version, source_channel,
+                        operation_kind, trigger_action, based_on_run_id, effective_options_json,
+                        status, is_active, created_at, completed_at
+                    ) VALUES (
+                        $rid, $mid, 0, 'legacy', '', 'All', 'LocalTranscribe', 'legacy_archive', NULL, '{}',
+                        'Completed', 0, $now, $now
+                    );
+                    """;
+                insPrev.Parameters.AddWithValue("$rid", prevRunId);
+                insPrev.Parameters.AddWithValue("$mid", meetingId);
+                insPrev.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+                await insPrev.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            await SaveSnapshotInternalAsync(conn, tx, prevRunId, meetingId, currentSpeakers, currentSegments, ct).ConfigureAwait(false);
+        }
+
+        // Replace active segments and speakers atomically.
+        await RestoreTranscriptStateInternalAsync(conn, tx, meetingId, TranscriptSourceMode.AsyncRefined, speakers, segments, preserveIds: false, ct).ConfigureAwait(false);
+        await SaveSnapshotInternalAsync(conn, tx, runId, meetingId, speakers, segments, ct).ConfigureAwait(false);
+
+        await using (var deactivate = conn.CreateCommand())
+        {
+            deactivate.Transaction = tx;
+            deactivate.CommandText = "UPDATE transcript_runs SET is_active = 0 WHERE meeting_id = $mid;";
+            deactivate.Parameters.AddWithValue("$mid", meetingId);
+            await deactivate.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        await using (var activate = conn.CreateCommand())
+        {
+            activate.Transaction = tx;
+            activate.CommandText = "UPDATE transcript_runs SET is_active = 1, status = 'Promoted', completed_at = $now WHERE run_id = $rid;";
+            activate.Parameters.AddWithValue("$rid", runId);
+            activate.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+            await activate.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        await using (var updMeeting = conn.CreateCommand())
+        {
+            updMeeting.Transaction = tx;
+            updMeeting.CommandText = """
+                UPDATE meetings
+                SET transcript_source = 'AsyncRefined',
+                    active_transcript_run_id = $rid,
+                    status = $status,
+                    error_message = NULL,
+                    updated_at = $now
+                WHERE id = $mid;
+                """;
+            updMeeting.Parameters.AddWithValue("$rid", runId);
+            updMeeting.Parameters.AddWithValue("$mid", meetingId);
+            updMeeting.Parameters.AddWithValue("$status", segments.All(s => s.IsFiller)
+                ? MeetingStatus.NoSpeech.ToString() : MeetingStatus.TranscriptReady.ToString());
+            updMeeting.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+            await updMeeting.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<bool> RollbackToTranscriptRunAsync(string meetingId, string targetRunId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        string? speakersJson;
+        string? segmentsJson;
+        await using (var sel = conn.CreateCommand())
+        {
+            sel.Transaction = tx;
+            sel.CommandText = "SELECT speakers_json, segments_json FROM transcript_version_snapshots WHERE run_id = $rid AND meeting_id = $mid;";
+            sel.Parameters.AddWithValue("$rid", targetRunId);
+            sel.Parameters.AddWithValue("$mid", meetingId);
+            await using var r = await sel.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (!await r.ReadAsync(ct).ConfigureAwait(false))
+                return false;
+            speakersJson = r.GetString(0);
+            segmentsJson = r.GetString(1);
+        }
+
+        var speakers = JsonSerializer.Deserialize<List<SpeakerRecord>>(speakersJson) ?? new();
+        var segments = JsonSerializer.Deserialize<List<TranscriptSegment>>(segmentsJson) ?? new();
+        await RestoreTranscriptStateInternalAsync(conn, tx, meetingId, TranscriptSourceMode.AsyncRefined, speakers, segments, preserveIds: true, ct).ConfigureAwait(false);
+
+        await using (var deactivate = conn.CreateCommand())
+        {
+            deactivate.Transaction = tx;
+            deactivate.CommandText = "UPDATE transcript_runs SET is_active = 0 WHERE meeting_id = $mid;";
+            deactivate.Parameters.AddWithValue("$mid", meetingId);
+            await deactivate.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        await using (var activate = conn.CreateCommand())
+        {
+            activate.Transaction = tx;
+            activate.CommandText = "UPDATE transcript_runs SET is_active = 1 WHERE run_id = $rid;";
+            activate.Parameters.AddWithValue("$rid", targetRunId);
+            await activate.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        await using (var updMeeting = conn.CreateCommand())
+        {
+            updMeeting.Transaction = tx;
+            updMeeting.CommandText = "UPDATE meetings SET active_transcript_run_id = $rid, updated_at = $now WHERE id = $mid;";
+            updMeeting.Parameters.AddWithValue("$rid", targetRunId);
+            updMeeting.Parameters.AddWithValue("$mid", meetingId);
+            updMeeting.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+            await updMeeting.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return true;
+    }
+
+    public async Task<RawTrackTranscriptCacheEntry?> GetRawTrackTranscriptCacheAsync(string cacheKey, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT * FROM raw_stt_cache WHERE cache_key = $key;";
+        cmd.Parameters.AddWithValue("$key", cacheKey);
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await r.ReadAsync(ct).ConfigureAwait(false) ? ReadRawCache(r) : null;
+    }
+
+    public async Task<RawTrackTranscriptCacheEntry?> GetLatestRawTrackTranscriptCacheAsync(
+        string meetingId, AudioChannelKind channel, string? provider = null, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = string.IsNullOrWhiteSpace(provider)
+            ? "SELECT * FROM raw_stt_cache WHERE meeting_id = $mid AND source_channel = $ch ORDER BY created_at DESC LIMIT 1;"
+            : "SELECT * FROM raw_stt_cache WHERE meeting_id = $mid AND source_channel = $ch AND provider = $prov ORDER BY created_at DESC LIMIT 1;";
+        cmd.Parameters.AddWithValue("$mid", meetingId);
+        cmd.Parameters.AddWithValue("$ch", channel.ToString());
+        if (!string.IsNullOrWhiteSpace(provider))
+            cmd.Parameters.AddWithValue("$prov", provider);
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await r.ReadAsync(ct).ConfigureAwait(false) ? ReadRawCache(r) : null;
+    }
+
+    public async Task SaveRawTrackTranscriptCacheAsync(RawTrackTranscriptCacheEntry entry, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO raw_stt_cache (
+                cache_key, meeting_id, source_channel, audio_hash, prep_version,
+                provider, model_version, language, effective_options_json, result_json, created_at
+            ) VALUES (
+                $key, $mid, $ch, $hash, $prep, $prov, $model, $lang, $opts, $res, $at
+            )
+            ON CONFLICT(cache_key) DO UPDATE SET result_json = excluded.result_json, created_at = excluded.created_at;
+            """;
+        cmd.Parameters.AddWithValue("$key", entry.CacheKey);
+        cmd.Parameters.AddWithValue("$mid", entry.MeetingId);
+        cmd.Parameters.AddWithValue("$ch", entry.Channel.ToString());
+        cmd.Parameters.AddWithValue("$hash", entry.AudioHash);
+        cmd.Parameters.AddWithValue("$prep", entry.PrepVersion);
+        cmd.Parameters.AddWithValue("$prov", entry.Provider);
+        cmd.Parameters.AddWithValue("$model", entry.ModelVersion);
+        cmd.Parameters.AddWithValue("$lang", entry.Language);
+        cmd.Parameters.AddWithValue("$opts", entry.EffectiveOptionsJson ?? "{}");
+        cmd.Parameters.AddWithValue("$res", entry.ResultJson);
+        cmd.Parameters.AddWithValue("$at", entry.CreatedAt.ToString("O"));
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private static RawTrackTranscriptCacheEntry ReadRawCache(SqliteDataReader r) => new()
+    {
+        CacheKey = r.GetString(r.GetOrdinal("cache_key")),
+        MeetingId = r.GetString(r.GetOrdinal("meeting_id")),
+        Channel = Enum.Parse<AudioChannelKind>(r.GetString(r.GetOrdinal("source_channel"))),
+        AudioHash = r.GetString(r.GetOrdinal("audio_hash")),
+        PrepVersion = r.GetString(r.GetOrdinal("prep_version")),
+        Provider = r.GetString(r.GetOrdinal("provider")),
+        ModelVersion = r.GetString(r.GetOrdinal("model_version")),
+        Language = r.GetString(r.GetOrdinal("language")),
+        EffectiveOptionsJson = r.GetString(r.GetOrdinal("effective_options_json")),
+        ResultJson = r.GetString(r.GetOrdinal("result_json")),
+        CreatedAt = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("created_at")))
+    };
+
+    public async Task<DiarizationCacheEntry?> GetDiarizationCacheAsync(string cacheKey, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT * FROM diarization_cache WHERE cache_key = $key;";
+        cmd.Parameters.AddWithValue("$key", cacheKey);
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await r.ReadAsync(ct).ConfigureAwait(false))
+            return null;
+        return new DiarizationCacheEntry
+        {
+            CacheKey = r.GetString(r.GetOrdinal("cache_key")),
+            MeetingId = r.GetString(r.GetOrdinal("meeting_id")),
+            Channel = Enum.Parse<AudioChannelKind>(r.GetString(r.GetOrdinal("source_channel"))),
+            RawTranscriptCacheKey = r.GetString(r.GetOrdinal("raw_transcript_cache_key")),
+            DiarizationModel = r.GetString(r.GetOrdinal("diarization_model")),
+            ClusterThreshold = (float)r.GetDouble(r.GetOrdinal("cluster_threshold")),
+            ExpectedSpeakerCount = r.IsDBNull(r.GetOrdinal("expected_speaker_count")) ? null : r.GetInt32(r.GetOrdinal("expected_speaker_count")),
+            SegmentsJson = r.GetString(r.GetOrdinal("segments_json")),
+            CreatedAt = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("created_at")))
+        };
+    }
+
+    public async Task SaveDiarizationCacheAsync(DiarizationCacheEntry entry, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO diarization_cache (
+                cache_key, meeting_id, source_channel, raw_transcript_cache_key,
+                diarization_model, cluster_threshold, expected_speaker_count, segments_json, created_at
+            ) VALUES (
+                $key, $mid, $ch, $rawKey, $model, $thr, $exp, $segs, $at
+            )
+            ON CONFLICT(cache_key) DO UPDATE SET segments_json = excluded.segments_json, created_at = excluded.created_at;
+            """;
+        cmd.Parameters.AddWithValue("$key", entry.CacheKey);
+        cmd.Parameters.AddWithValue("$mid", entry.MeetingId);
+        cmd.Parameters.AddWithValue("$ch", entry.Channel.ToString());
+        cmd.Parameters.AddWithValue("$rawKey", entry.RawTranscriptCacheKey);
+        cmd.Parameters.AddWithValue("$model", entry.DiarizationModel);
+        cmd.Parameters.AddWithValue("$thr", entry.ClusterThreshold);
+        cmd.Parameters.AddWithValue("$exp", (object?)entry.ExpectedSpeakerCount ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$segs", entry.SegmentsJson);
+        cmd.Parameters.AddWithValue("$at", entry.CreatedAt.ToString("O"));
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task UpsertRemoteJobAsync(RemoteJobRecord job, CancellationToken ct = default)
+    {
+        job.UpdatedAt = DateTimeOffset.UtcNow;
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO remote_jobs (
+                id, meeting_id, run_id, source_channel, provider, state, cleanup_state,
+                remote_file_id, remote_transcription_id, client_reference_id, consent_fingerprint,
+                model_version, language_hints_json, audio_duration_ms,
+                transcription_deleted, file_deleted, last_error_code, last_error_message,
+                created_at, updated_at
+            ) VALUES (
+                $id, $mid, $rid, $ch, $prov, $state, $cstate,
+                $fid, $tid, $cref, $cfp, $model, $hints, $dur,
+                $tdel, $fdel, $ecode, $emsg, $cat, $uat
+            )
+            ON CONFLICT(id) DO UPDATE SET
+                state = excluded.state,
+                cleanup_state = excluded.cleanup_state,
+                remote_file_id = COALESCE(excluded.remote_file_id, remote_jobs.remote_file_id),
+                remote_transcription_id = COALESCE(excluded.remote_transcription_id, remote_jobs.remote_transcription_id),
+                transcription_deleted = excluded.transcription_deleted,
+                file_deleted = excluded.file_deleted,
+                last_error_code = excluded.last_error_code,
+                last_error_message = excluded.last_error_message,
+                updated_at = excluded.updated_at;
+            """;
+        cmd.Parameters.AddWithValue("$id", job.Id);
+        cmd.Parameters.AddWithValue("$mid", job.MeetingId);
+        cmd.Parameters.AddWithValue("$rid", job.RunId);
+        cmd.Parameters.AddWithValue("$ch", job.Channel.ToString());
+        cmd.Parameters.AddWithValue("$prov", job.Provider);
+        cmd.Parameters.AddWithValue("$state", job.State.ToString());
+        cmd.Parameters.AddWithValue("$cstate", job.CleanupState.ToString());
+        cmd.Parameters.AddWithValue("$fid", (object?)job.RemoteFileId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$tid", (object?)job.RemoteTranscriptionId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$cref", job.ClientReferenceId);
+        cmd.Parameters.AddWithValue("$cfp", job.ConsentFingerprint);
+        cmd.Parameters.AddWithValue("$model", job.ModelVersion);
+        cmd.Parameters.AddWithValue("$hints", job.LanguageHintsJson ?? "[]");
+        cmd.Parameters.AddWithValue("$dur", job.AudioDurationMs);
+        cmd.Parameters.AddWithValue("$tdel", job.TranscriptionDeleted ? 1 : 0);
+        cmd.Parameters.AddWithValue("$fdel", job.FileDeleted ? 1 : 0);
+        cmd.Parameters.AddWithValue("$ecode", (object?)job.LastErrorCode ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$emsg", (object?)job.LastErrorMessage ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$cat", job.CreatedAt.ToString("O"));
+        cmd.Parameters.AddWithValue("$uat", job.UpdatedAt.ToString("O"));
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<RemoteJobRecord?> GetRemoteJobAsync(string jobId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT * FROM remote_jobs WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", jobId);
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await r.ReadAsync(ct).ConfigureAwait(false) ? ReadRemoteJob(r) : null;
+    }
+
+    public async Task<IReadOnlyList<RemoteJobRecord>> GetRemoteJobsForMeetingAsync(string meetingId, CancellationToken ct = default)
+    {
+        var list = new List<RemoteJobRecord>();
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT * FROM remote_jobs WHERE meeting_id = $mid ORDER BY updated_at DESC;";
+        cmd.Parameters.AddWithValue("$mid", meetingId);
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await r.ReadAsync(ct).ConfigureAwait(false))
+            list.Add(ReadRemoteJob(r));
+        return list;
+    }
+
+    public async Task<IReadOnlyList<RemoteJobRecord>> GetPendingRemoteJobsAsync(CancellationToken ct = default)
+    {
+        var list = new List<RemoteJobRecord>();
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT * FROM remote_jobs
+            WHERE state IN ('UploadPending', 'Uploaded', 'CreatePending', 'Queued', 'Processing', 'Completed', 'AmbiguousUpload', 'AmbiguousCreate', 'CancelledLocally')
+               OR cleanup_state IN ('Pending', 'TranscriptionDeleted', 'Failed', 'SkippedOffline')
+               OR (remote_transcription_id IS NOT NULL AND transcription_deleted = 0)
+               OR (remote_file_id IS NOT NULL AND file_deleted = 0)
+            ORDER BY updated_at ASC;
+            """;
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await r.ReadAsync(ct).ConfigureAwait(false))
+            list.Add(ReadRemoteJob(r));
+        return list;
+    }
+
+    private static RemoteJobRecord ReadRemoteJob(SqliteDataReader r) => new()
+    {
+        Id = r.GetString(r.GetOrdinal("id")),
+        MeetingId = r.GetString(r.GetOrdinal("meeting_id")),
+        RunId = r.GetString(r.GetOrdinal("run_id")),
+        Channel = Enum.Parse<AudioChannelKind>(r.GetString(r.GetOrdinal("source_channel"))),
+        Provider = r.GetString(r.GetOrdinal("provider")),
+        State = Enum.Parse<RemoteJobState>(r.GetString(r.GetOrdinal("state"))),
+        CleanupState = Enum.Parse<RemoteCleanupState>(r.GetString(r.GetOrdinal("cleanup_state"))),
+        RemoteFileId = TryGetNullableString(r, "remote_file_id"),
+        RemoteTranscriptionId = TryGetNullableString(r, "remote_transcription_id"),
+        ClientReferenceId = r.GetString(r.GetOrdinal("client_reference_id")),
+        ConsentFingerprint = r.GetString(r.GetOrdinal("consent_fingerprint")),
+        ModelVersion = r.GetString(r.GetOrdinal("model_version")),
+        LanguageHintsJson = r.GetString(r.GetOrdinal("language_hints_json")),
+        AudioDurationMs = r.GetInt64(r.GetOrdinal("audio_duration_ms")),
+        TranscriptionDeleted = r.GetInt32(r.GetOrdinal("transcription_deleted")) == 1,
+        FileDeleted = r.GetInt32(r.GetOrdinal("file_deleted")) == 1,
+        LastErrorCode = TryGetNullableString(r, "last_error_code"),
+        LastErrorMessage = TryGetNullableString(r, "last_error_message"),
+        CreatedAt = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("created_at"))),
+        UpdatedAt = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("updated_at")))
+    };
+
+    public async Task UpsertVoiceProfileAsync(StoredVoiceProfileRow profile, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        // Store redacted placeholder in plaintext `name` column; actual display name & embeddings live inside DPAPI encrypted_payload.
+        cmd.CommandText = """
+            INSERT INTO voice_profiles (id, name, embedding_vec, encrypted_payload, model_version, is_enabled, sample_count, created_at, updated_at)
+            VALUES ($id, '[encrypted]', NULL, $payload, $model, $enabled, $samples, $created, $updated)
+            ON CONFLICT(id) DO UPDATE SET
+                encrypted_payload = excluded.encrypted_payload,
+                model_version = excluded.model_version,
+                is_enabled = excluded.is_enabled,
+                sample_count = excluded.sample_count,
+                updated_at = excluded.updated_at;
+            """;
+        cmd.Parameters.AddWithValue("$id", profile.Id);
+        cmd.Parameters.AddWithValue("$payload", profile.EncryptedPayload);
+        cmd.Parameters.AddWithValue("$model", profile.ModelVersion);
+        cmd.Parameters.AddWithValue("$enabled", profile.IsEnabled ? 1 : 0);
+        cmd.Parameters.AddWithValue("$samples", profile.SampleCount);
+        cmd.Parameters.AddWithValue("$created", profile.CreatedAt.ToString("O"));
+        cmd.Parameters.AddWithValue("$updated", profile.UpdatedAt.ToString("O"));
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<StoredVoiceProfileRow>> ListVoiceProfilesAsync(CancellationToken ct = default)
+    {
+        var list = new List<StoredVoiceProfileRow>();
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id, encrypted_payload, model_version, is_enabled, sample_count, created_at, updated_at FROM voice_profiles WHERE encrypted_payload IS NOT NULL ORDER BY updated_at DESC;";
+        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await r.ReadAsync(ct).ConfigureAwait(false))
+        {
+            list.Add(new StoredVoiceProfileRow
+            {
+                Id = r.GetString(0),
+                EncryptedPayload = (byte[])r.GetValue(1),
+                ModelVersion = r.IsDBNull(2) ? string.Empty : r.GetString(2),
+                IsEnabled = !r.IsDBNull(3) && r.GetInt32(3) == 1,
+                SampleCount = r.IsDBNull(4) ? 0 : r.GetInt32(4),
+                CreatedAt = r.IsDBNull(5) ? DateTimeOffset.UtcNow : DateTimeOffset.Parse(r.GetString(5)),
+                UpdatedAt = DateTimeOffset.Parse(r.GetString(6))
+            });
+        }
+        return list;
+    }
+
+    public async Task SetVoiceProfileEnabledAsync(string profileId, bool enabled, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE voice_profiles SET is_enabled = $en, updated_at = $now WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", profileId);
+        cmd.Parameters.AddWithValue("$en", enabled ? 1 : 0);
+        cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task DeleteVoiceProfileAsync(string profileId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        // Remove automatic profile links and unaccepted suggestions ONLY; NEVER alter user-written display_name / verified_display_name!
+        await using (var unlink = conn.CreateCommand())
+        {
+            unlink.Transaction = tx;
+            unlink.CommandText = """
+                UPDATE speakers
+                SET voice_profile_id = NULL,
+                    suggested_profile_name = CASE WHEN verified_display_name IS NULL THEN NULL ELSE suggested_profile_name END
+                WHERE voice_profile_id = $pid;
+                """;
+            unlink.Parameters.AddWithValue("$pid", profileId);
+            await unlink.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await using (var del = conn.CreateCommand())
+        {
+            del.Transaction = tx;
+            del.CommandText = "DELETE FROM voice_profiles WHERE id = $pid;";
+            del.Parameters.AddWithValue("$pid", profileId);
+            await del.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task SetSpeakerProfileSuggestionAsync(string meetingId, string speakerId, string profileId, string suggestedName, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        // Never overwrite an already user-verified speaker name.
+        cmd.CommandText = """
+            UPDATE speakers
+            SET voice_profile_id = $pid, suggested_profile_name = $name
+            WHERE id = $sid AND meeting_id = $mid AND verified_display_name IS NULL;
+            """;
+        cmd.Parameters.AddWithValue("$pid", profileId);
+        cmd.Parameters.AddWithValue("$name", suggestedName.Trim());
+        cmd.Parameters.AddWithValue("$sid", speakerId);
+        cmd.Parameters.AddWithValue("$mid", meetingId);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task AcceptSpeakerProfileSuggestionAsync(string meetingId, string speakerId, string profileId, string displayName, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(displayName) || displayName.Trim().Length > 120)
+            throw new ArgumentException(AppText.Get("Local.SpeakerName"), nameof(displayName));
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await RecordUndoSnapshotInternalAsync(conn, tx, meetingId, "AcceptVoiceProfileSuggestion", ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            UPDATE speakers
+            SET display_name = $name,
+                verified_display_name = $name,
+                voice_profile_id = $pid,
+                suggested_profile_name = NULL,
+                needs_review = 0
+            WHERE id = $sid AND meeting_id = $mid;
+            """;
+        cmd.Parameters.AddWithValue("$name", displayName.Trim());
+        cmd.Parameters.AddWithValue("$pid", profileId);
+        cmd.Parameters.AddWithValue("$sid", speakerId);
+        cmd.Parameters.AddWithValue("$mid", meetingId);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task RejectSpeakerProfileSuggestionAsync(string meetingId, string speakerId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE speakers
+            SET voice_profile_id = NULL, suggested_profile_name = NULL
+            WHERE id = $sid AND meeting_id = $mid;
+            """;
+        cmd.Parameters.AddWithValue("$sid", speakerId);
+        cmd.Parameters.AddWithValue("$mid", meetingId);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private static string? TryGetNullableString(SqliteDataReader r, string col)
+    {
+        for (int i = 0; i < r.FieldCount; i++)
+        {
+            if (string.Equals(r.GetName(i), col, StringComparison.OrdinalIgnoreCase))
+                return r.IsDBNull(i) ? null : r.GetString(i);
+        }
+        return null;
+    }
+
+    private static int TryGetInt32(SqliteDataReader r, string col)
+    {
+        for (int i = 0; i < r.FieldCount; i++)
+        {
+            if (string.Equals(r.GetName(i), col, StringComparison.OrdinalIgnoreCase))
+                return r.IsDBNull(i) ? 0 : r.GetInt32(i);
+        }
+        return 0;
     }
 
     private static MeetingRecord ReadMeeting(SqliteDataReader r) => new()
@@ -1198,6 +2553,8 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         AudioSettingsJson = r.GetString(r.GetOrdinal("audio_settings_json")),
         RetryCount = r.GetInt32(r.GetOrdinal("retry_count")),
         ErrorMessage = r.IsDBNull(r.GetOrdinal("error_message")) ? null : r.GetString(r.GetOrdinal("error_message")),
+        IsMeetingDateVerified = TryGetInt32(r, "is_meeting_date_verified") == 1,
+        ActiveTranscriptRunId = TryGetNullableString(r, "active_transcript_run_id"),
         CreatedAt = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("created_at"))),
         UpdatedAt = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("updated_at")))
     };

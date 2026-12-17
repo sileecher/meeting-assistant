@@ -11,11 +11,19 @@
     <Compile Include="../MeetingAssistant.Core/Analysis/*.cs" Link="Production/Analysis/%(Filename)%(Extension)" />
     <Compile Include="../MeetingAssistant.Core/Models/*.cs" Link="Production/Models/%(Filename)%(Extension)" />
     <Compile Include="../MeetingAssistant.Core/Config/AppSettings.cs" Link="Production/AppSettings.cs" />
+    <Compile Include="../MeetingAssistant.Core/Config/ISonioxSecretStore.cs" Link="Production/ISonioxSecretStore.cs" />
     <Compile Include="../MeetingAssistant.Core/GlobalUsings.cs" Link="Production/GlobalUsings.cs" />
     <Compile Include="../MeetingAssistant.Core/Localization/AppText.cs" Link="Production/AppText.cs" />
     <Compile Include="../MeetingAssistant.Core/Providers/IReportProvider.cs" Link="Production/IReportProvider.cs" />
     <Compile Include="../MeetingAssistant.Core/Providers/IAsyncSttProvider.cs" Link="Production/IAsyncSttProvider.cs" />
     <Compile Include="../MeetingAssistant.Core/Providers/ISpeakerDiarizer.cs" Link="Production/ISpeakerDiarizer.cs" />
+    <Compile Include="../MeetingAssistant.Core/Providers/SonioxAsyncModels.cs" Link="Production/SonioxAsyncModels.cs" />
+    <Compile Include="../MeetingAssistant.Core/Providers/SonioxAsyncClient.cs" Link="Production/SonioxAsyncClient.cs" />
+    <Compile Include="../MeetingAssistant.Core/Providers/SonioxAsyncCoordinator.cs" Link="Production/SonioxAsyncCoordinator.cs" />
+    <Compile Include="../MeetingAssistant.Core/Providers/VoiceProfileModels.cs" Link="Production/VoiceProfileModels.cs" />
+    <Compile Include="../MeetingAssistant.Core/Pipeline/SpeakerLabelNormalizer.cs" Link="Production/SpeakerLabelNormalizer.cs" />
+    <Compile Include="../MeetingAssistant.Core/Pipeline/TranscriptVersionService.cs" Link="Production/TranscriptVersionService.cs" />
+    <Compile Include="../MeetingAssistant.Core/Pipeline/LocalVoiceProfileService.cs" Link="Production/LocalVoiceProfileService.cs" />
     <Compile Include="../MeetingAssistant.Core/Pipeline/SpeakerDiarizationAligner.cs" Link="Production/SpeakerDiarizationAligner.cs" />
     <Compile Include="../MeetingAssistant.Core/Pipeline/TranscriptPostProcessor.cs" Link="Production/TranscriptPostProcessor.cs" />
     <Compile Include="../MeetingAssistant.Core/Pipeline/ReportValidator.cs" Link="Production/ReportValidator.cs" />

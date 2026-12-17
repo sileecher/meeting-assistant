@@ -41,7 +41,7 @@ public static class AppText
         {
             foreach (var pair in source.OrderByDescending(p => Regex.Replace(p.Value, @"\{\d+(?::[^}]+)?\}", "").Length))
             {
-                if (!pair.Key.StartsWith("Message", StringComparison.Ordinal) && !pair.Key.StartsWith("Recording.", StringComparison.Ordinal) && !pair.Key.StartsWith("Transcription.", StringComparison.Ordinal) && !pair.Key.StartsWith("Local.", StringComparison.Ordinal) && pair.Key is not ("LiveConnectionState" or "LiveConnectionError")) continue;
+                if (!pair.Key.StartsWith("Message", StringComparison.Ordinal) && !pair.Key.StartsWith("Recording.", StringComparison.Ordinal) && !pair.Key.StartsWith("Transcription.", StringComparison.Ordinal) && !pair.Key.StartsWith("Local.", StringComparison.Ordinal) && !pair.Key.StartsWith("Soniox.", StringComparison.Ordinal) && !pair.Key.StartsWith("Job.", StringComparison.Ordinal) && !pair.Key.StartsWith("Review.", StringComparison.Ordinal) && pair.Key is not ("LiveConnectionState" or "LiveConnectionError")) continue;
                 if (pair.Value == message) return Get(pair.Key);
                 if (!pair.Value.Contains('{')) continue;
                 int firstPlaceholder = pair.Value.IndexOf('{');

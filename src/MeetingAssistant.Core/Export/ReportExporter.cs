@@ -88,11 +88,11 @@ public sealed class ReportExporter
         sb.AppendLine();
         sb.AppendLine(isTurkish ? "_AI taslağı · Alıntıları kaynak kayıttan kontrol edin._" : "_AI draft · Review quotes against the recording._");
         sb.AppendLine();
-        sb.AppendLine($"> {Pick(report.MeetingTypeRationale)}");
+        sb.AppendLine($"> {Pick(report.MeetingTypeRationale)}{CitationLinks(report.MeetingTypeEvidence, segments, linkTranscript)}");
         sb.AppendLine();
 
         sb.AppendLine(isTurkish ? "### Özet" : "### Executive Summary");
-        sb.AppendLine(Pick(report.ExecutiveSummary));
+        sb.AppendLine($"{Pick(report.ExecutiveSummary)}{CitationLinks(report.ExecutiveSummaryEvidence, segments, linkTranscript)}");
         sb.AppendLine();
 
         if (report.Topics.Count > 0)
@@ -101,7 +101,7 @@ public sealed class ReportExporter
             foreach (var topic in report.Topics)
             {
                 sb.AppendLine($"#### {Pick(topic.Title)}");
-                sb.AppendLine(Pick(topic.Summary));
+                sb.AppendLine($"{Pick(topic.Summary)}{CitationLinks(topic.Evidence, segments, linkTranscript)}");
                 foreach (var vp in topic.Viewpoints)
                 {
                     sb.AppendLine($"- **{vp.SpeakerName}:** {Pick(vp.Stance)}{EvidenceNotes(vp, segments, linkTranscript, isTurkish)}");
@@ -138,6 +138,21 @@ public sealed class ReportExporter
                 sb.AppendLine($"- {Pick(item.Text)}{EvidenceNotes(item, segments, linkTranscript, isTurkish)}");
             sb.AppendLine();
         }
+    }
+
+    private static string CitationLinks(IReadOnlyList<EvidenceCitation> evidence, IReadOnlyDictionary<long, TranscriptSegment> segments, bool linkTranscript)
+    {
+        if (evidence is null || evidence.Count == 0)
+            return string.Empty;
+        var citations = evidence.Where(reference => segments.ContainsKey(reference.SegmentId))
+            .Select(reference =>
+            {
+                var timestamp = FormatTimestamp(segments[reference.SegmentId].StartMs);
+                return linkTranscript ? $"[{timestamp}](#segment-{reference.SegmentId})" : timestamp;
+            })
+            .Distinct()
+            .ToArray();
+        return citations.Length == 0 ? string.Empty : $" · {string.Join(", ", citations)}";
     }
 
     private static string EvidenceNotes(ReportEvidenceItem item, IReadOnlyDictionary<long, TranscriptSegment> segments,

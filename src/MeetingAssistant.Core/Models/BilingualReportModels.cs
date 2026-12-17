@@ -15,6 +15,13 @@ public sealed record EvidenceCitation(
     [property: JsonPropertyName("segment_id")] long SegmentId,
     [property: JsonPropertyName("quote")] string Quote);
 
+public sealed record ReportReviewNotice(
+    [property: JsonPropertyName("path")] string Path,
+    [property: JsonPropertyName("code")] string Code,
+    [property: JsonPropertyName("message")] string Message,
+    [property: JsonPropertyName("quote")] string? Quote = null,
+    [property: JsonPropertyName("is_blocking")] bool IsBlocking = false);
+
 public abstract class ReportEvidenceItem
 {
     [JsonPropertyName("evidence")]
@@ -25,6 +32,10 @@ public abstract class ReportEvidenceItem
 
     [JsonPropertyName("unverified")]
     public bool Unverified { get; set; }
+
+    [JsonPropertyName("review_notices")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ReportReviewNotice>? ReviewNotices { get; set; }
 }
 
 public sealed class SpeakerViewpoint : ReportEvidenceItem
@@ -37,7 +48,6 @@ public sealed class SpeakerViewpoint : ReportEvidenceItem
 
     [JsonPropertyName("stance")]
     public LocalizedText Stance { get; set; } = new();
-
 }
 
 public sealed class ReportTopic
@@ -48,15 +58,20 @@ public sealed class ReportTopic
     [JsonPropertyName("summary")]
     public LocalizedText Summary { get; set; } = new();
 
+    [JsonPropertyName("evidence")]
+    public List<EvidenceCitation> Evidence { get; set; } = new();
+
     [JsonPropertyName("viewpoints")]
     public List<SpeakerViewpoint> Viewpoints { get; set; } = new();
+
+    [JsonPropertyName("unverified")]
+    public bool Unverified { get; set; }
 }
 
 public sealed class GroundedStatement : ReportEvidenceItem
 {
     [JsonPropertyName("text")]
     public LocalizedText Text { get; set; } = new();
-
 }
 
 public sealed class ReportActionItem : ReportEvidenceItem
@@ -75,7 +90,6 @@ public sealed class ReportActionItem : ReportEvidenceItem
 
     [JsonPropertyName("due_date_iso")]
     public string? DueDateIso { get; set; }
-
 }
 
 public sealed class BilingualMeetingReport
@@ -89,8 +103,14 @@ public sealed class BilingualMeetingReport
     [JsonPropertyName("meeting_type_rationale")]
     public LocalizedText MeetingTypeRationale { get; set; } = new();
 
+    [JsonPropertyName("meeting_type_evidence")]
+    public List<EvidenceCitation> MeetingTypeEvidence { get; set; } = new();
+
     [JsonPropertyName("executive_summary")]
     public LocalizedText ExecutiveSummary { get; set; } = new();
+
+    [JsonPropertyName("executive_summary_evidence")]
+    public List<EvidenceCitation> ExecutiveSummaryEvidence { get; set; } = new();
 
     [JsonPropertyName("topics")]
     public List<ReportTopic> Topics { get; set; } = new();
@@ -110,6 +130,18 @@ public sealed class BilingualMeetingReport
     [JsonPropertyName("open_questions")]
     public List<GroundedStatement> OpenQuestions { get; set; } = new();
 
+    [JsonPropertyName("transcript_run_id")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TranscriptRunId { get; set; }
+
+    [JsonPropertyName("was_masked")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool WasMasked { get; set; }
+
+    [JsonPropertyName("review_notices")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ReportReviewNotice>? ReviewNotices { get; set; }
+
     public IEnumerable<ReportEvidenceItem> GetEvidenceItems() =>
         Topics.SelectMany(t => t.Viewpoints).Cast<ReportEvidenceItem>()
             .Concat(Decisions)
@@ -117,4 +149,10 @@ public sealed class BilingualMeetingReport
             .Concat(Disagreements)
             .Concat(ActionItems)
             .Concat(OpenQuestions);
+
+    public IEnumerable<EvidenceCitation> GetAllCitations() =>
+        MeetingTypeEvidence
+            .Concat(ExecutiveSummaryEvidence)
+            .Concat(Topics.SelectMany(t => t.Evidence))
+            .Concat(GetEvidenceItems().SelectMany(i => i.Evidence));
 }

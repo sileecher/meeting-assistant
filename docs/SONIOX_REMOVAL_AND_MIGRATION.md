@@ -1,6 +1,8 @@
-# Soniox Removal and Legacy Data Migration
+# Soniox Removal, Legacy Data Migration, and Opt-In Soniox Async Amendment
 
-> Current status (Sprint 3.1, 5 December 2026): All active Soniox batch, WebSocket realtime, translation, configuration, and secret-entry functionality has been removed from production code and active runtime configuration. Historical meetings, transcripts, speakers, reports, and OpenAI credentials remain compatible.
+> **Architectural Amendment (Owner-Approved, 17 December 2026):** Local on-device transcription (`Whisper.NET` + `Sherpa-ONNX`) remains the default and works completely offline without any API key. By explicit project-owner decision, a strictly scoped **opt-in Soniox Async** path (`SonioxAsyncClient` + `SonioxAsyncCoordinator`, `https://api.soniox.com/v1`, `stt-async-v6`) is authorized **only for completed audio recordings with per-meeting explicit user consent**. Legacy live WebSocket streaming (`SonioxRealtimeV6Client`), cloud translation, automatic cloud fallback, and the legacy `SonioxApiKey` field inside `secrets.dpapi` remain permanently retired. New opt-in Soniox Async credentials use a separate versioned DPAPI record (`soniox_async_secret.v2.dpapi`).
+
+> Historical status (Sprint 3.1, 5 December 2026): All legacy Soniox batch, WebSocket realtime, translation, configuration, and secret-entry functionality was removed from production code and active runtime configuration. Historical meetings, transcripts, speakers, reports, and OpenAI credentials remain compatible.
 
 ## 1. Removed Active Soniox Functionality
 

@@ -99,11 +99,19 @@ public sealed class AppSettings
     public bool EnableAutomaticDiarization { get; set; } = true;
     public int DiarizationExpectedSpeakers { get; set; } = 0;
     public float DiarizationClusterThreshold { get; set; } = 0.50f;
+    /// <summary>Opt-in local voice profile matching. Always disabled by default.</summary>
+    public bool EnableLocalVoiceProfiles { get; set; } = false;
     public string ModelsDirectory => Path.Combine(DataDirectory, "models");
+
+    public const string DefaultSonioxAsyncApiBaseUrl = "https://api.soniox.com/v1";
+    public const string DefaultSonioxAsyncModel = "stt-async-v6";
+    public string SonioxAsyncApiBaseUrl { get; set; } = DefaultSonioxAsyncApiBaseUrl;
+    public string SonioxAsyncModel { get; set; } = DefaultSonioxAsyncModel;
 
     public string DatabasePath => Path.Combine(DataDirectory, "meetings.db");
     public string RecordingsDirectory => Path.Combine(DataDirectory, "recordings");
     public string SecretsPath => Path.Combine(DataDirectory, "secrets.dpapi");
+    public string SonioxSecretsPath => Path.Combine(DataDirectory, "soniox_async_secret.v2.dpapi");
     public string SettingsJsonPath => _loadedSettingsPath ?? Path.Combine(DataDirectory, "settings.json");
 
     public bool TryParseAnalysisLimits(string inputText, string outputText, out long input, out int output)

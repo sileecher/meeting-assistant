@@ -1,4 +1,5 @@
 using MeetingAssistant.Core.Config;
+using MeetingAssistant.Core.Models;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 using Whisper.net;
@@ -45,7 +46,7 @@ public sealed class WhisperLocalProvider : IAsyncSttProvider, IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             void Stage(string message) { options.StageProgress?.Report(message); StageChanged?.Invoke(this, message); }
-            if (options.Language is not ("auto" or "tr" or "en")) throw new ArgumentException(AppText.Get("Local.Language"));
+            if (options.Language is not ("auto" or "tr" or "en" or "mixed")) throw new ArgumentException(AppText.Get("Local.Language"));
             Stage(AppText.Get("Message043"));
             // Decoding/resampling and inference run away from the UI thread.
             return await Task.Run(async () =>
@@ -66,19 +67,22 @@ public sealed class WhisperLocalProvider : IAsyncSttProvider, IDisposable
                 ActualRuntime = _gpu ? AppText.Get("Local.Gpu") : settings.LocalRuntime == "gpu" ? AppText.Get("Local.CpuFallback") : AppText.Get("Local.Cpu");
                 Stage(ActualRuntime);
                 var builder = _factory.CreateBuilder().WithThreads(Math.Clamp(settings.LocalThreads, 1, 4))
-                    .WithNoSpeechThreshold(0.6f).WithProgressHandler(p => progress?.Report(p));
+                    .WithNoSpeechThreshold(0.6f)
+                    .WithTokenTimestamps()
+                    .WithProgressHandler(p => progress?.Report(p));
                 var terms = string.Join(", ", options.Glossary?.Terms.Take(64) ?? []);
                 if (terms.Length > 0) builder.WithPrompt(terms[..Math.Min(terms.Length, 1024)]);
-                if (options.Language == "auto") builder.WithLanguageDetection(); else builder.WithLanguage(options.Language);
+                bool autoOrMixed = options.Language is "auto" or "mixed";
+                if (autoOrMixed) builder.WithLanguageDetection(); else builder.WithLanguage(options.Language);
                 await using var processor = builder.Build();
                 Stage(AppText.Format("Local.RuntimeUsed", ActualRuntime));
                 var tokens = new List<AsyncSttToken>();
                 long totalAudioMs = samples.LongLength * 1000 / 16000;
 
-                // In automatic language mode, whisper.cpp locks onto the first detected language across silence
+                // In automatic/mixed language mode, whisper.cpp locks onto the first detected language across silence
                 // boundaries. Segmenting on >=400ms silence pauses lets each speech region detect its own language
                 // while preserving exact continuous timestamps and zero extra overhead for explicit tr/en modes.
-                var regions = options.Language == "auto"
+                var regions = autoOrMixed
                     ? SplitSpeechRegions(samples, 16000)
                     : new List<(int StartSample, int Length)> { (0, samples.Length) };
 
@@ -104,9 +108,13 @@ public sealed class WhisperLocalProvider : IAsyncSttProvider, IDisposable
                         long end = Math.Min(totalAudioMs, offsetMs + (long)segment.End.TotalMilliseconds);
                         if (end <= start) continue;
                         var language = string.IsNullOrWhiteSpace(segment.Language)
-                            ? (options.Language == "auto" ? null : options.Language)
+                            ? (autoOrMixed ? null : options.Language)
                             : segment.Language;
-                        tokens.Add(new AsyncSttToken(segment.Text, start, end, null, language, segment.Probability));
+
+                        var rawSubTokens = ExtractWhisperTokenCandidates(segment.Tokens, offsetMs, start, end, totalAudioMs);
+                        var extracted = ExtractTimedTokens(
+                            segment.Text, start, end, language, segment.Probability, rawSubTokens, totalAudioMs);
+                        tokens.AddRange(extracted);
                     }
                     progress?.Report((r + 1) * 100 / regions.Count);
                 }
@@ -116,6 +124,149 @@ public sealed class WhisperLocalProvider : IAsyncSttProvider, IDisposable
             }, ct).ConfigureAwait(false);
         }
         finally { _gate.Release(); }
+    }
+
+    private static IReadOnlyList<(string Text, long StartMs, long EndMs, double? Confidence)> ExtractWhisperTokenCandidates(
+        WhisperToken[]? whisperTokens,
+        long regionOffsetMs,
+        long segmentStartMs,
+        long segmentEndMs,
+        long totalAudioMs)
+    {
+        if (whisperTokens is null || whisperTokens.Length == 0)
+            return Array.Empty<(string, long, long, double?)>();
+
+        var result = new List<(string Text, long StartMs, long EndMs, double? Confidence)>(whisperTokens.Length);
+        foreach (var wt in whisperTokens)
+        {
+            var text = wt.Text;
+            if (string.IsNullOrEmpty(text))
+                continue;
+            // Skip whisper.cpp internal control/special tokens like [_BEG_], [_TT_100], <|endoftext|>.
+            var trimmed = text.Trim();
+            if ((trimmed.StartsWith("[_", StringComparison.Ordinal) && trimmed.EndsWith("]", StringComparison.Ordinal)) ||
+                (trimmed.StartsWith("<|", StringComparison.Ordinal) && trimmed.EndsWith("|>", StringComparison.Ordinal)))
+                continue;
+
+            // Whisper.net WhisperToken.Start/End are in 10ms centisecond ticks from whisper.cpp; clamp within segment bounds.
+            long tokStart = regionOffsetMs + (wt.Start * 10L);
+            long tokEnd = regionOffsetMs + (wt.End * 10L);
+            if (tokEnd <= tokStart || tokStart < 0)
+                continue;
+            tokStart = Math.Clamp(tokStart, segmentStartMs, totalAudioMs);
+            tokEnd = Math.Clamp(tokEnd, tokStart, Math.Min(segmentEndMs, totalAudioMs));
+            if (tokEnd <= tokStart)
+                continue;
+
+            result.Add((text, tokStart, tokEnd, wt.Probability));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Uses genuine subword/word timestamps when reliable and faithful to segment text;
+    /// otherwise falls back to segment boundaries without fabricating word timestamps.
+    /// </summary>
+    internal static IReadOnlyList<AsyncSttToken> ExtractTimedTokens(
+        string segmentText,
+        long segmentStartMs,
+        long segmentEndMs,
+        string? language,
+        double? segmentConfidence,
+        IReadOnlyList<(string Text, long StartMs, long EndMs, double? Confidence)>? candidates,
+        long totalAudioMs)
+    {
+        if (string.IsNullOrWhiteSpace(segmentText) || segmentEndMs <= segmentStartMs)
+            return Array.Empty<AsyncSttToken>();
+
+        if (candidates is { Count: >= 2 })
+        {
+            var mergedText = string.Concat(candidates.Select(c => c.Text)).Trim();
+            var expectedText = segmentText.Trim();
+            bool textFaithful = string.Equals(mergedText, expectedText, StringComparison.Ordinal);
+            bool hasDistinctTimes = candidates.Select(c => (c.StartMs, c.EndMs)).Distinct().Count() >= 2;
+            bool monotonic = true;
+            long prevStart = -1;
+            foreach (var c in candidates)
+            {
+                if (c.StartMs < prevStart || c.EndMs < c.StartMs || c.EndMs > totalAudioMs)
+                {
+                    monotonic = false;
+                    break;
+                }
+                prevStart = c.StartMs;
+            }
+
+            if (textFaithful && hasDistinctTimes && monotonic)
+            {
+                // Merge subwords into word-level tokens while preserving leading whitespace and punctuation.
+                var words = new List<AsyncSttToken>();
+                var wordText = new System.Text.StringBuilder();
+                long wStart = 0, wEnd = 0;
+                double confSum = 0;
+                int confCount = 0;
+                bool hasSubwordMerges = false;
+
+                void FlushWord()
+                {
+                    if (wordText.Length == 0) return;
+                    double? conf = confCount > 0 ? confSum / confCount : segmentConfidence;
+                    words.Add(new AsyncSttToken(
+                        wordText.ToString(),
+                        wStart,
+                        Math.Max(wStart, wEnd),
+                        null,
+                        language,
+                        conf,
+                        hasSubwordMerges ? TokenTimingPrecision.Subword : TokenTimingPrecision.Word));
+                    wordText.Clear();
+                    confSum = 0;
+                    confCount = 0;
+                    hasSubwordMerges = false;
+                }
+
+                foreach (var c in candidates)
+                {
+                    bool startsNewWord = wordText.Length > 0 && char.IsWhiteSpace(c.Text[0]);
+                    if (startsNewWord)
+                        FlushWord();
+
+                    if (wordText.Length == 0)
+                    {
+                        wStart = c.StartMs;
+                        wEnd = c.EndMs;
+                    }
+                    else
+                    {
+                        hasSubwordMerges = true;
+                        wEnd = Math.Max(wEnd, c.EndMs);
+                    }
+                    wordText.Append(c.Text);
+                    if (c.Confidence.HasValue)
+                    {
+                        confSum += c.Confidence.Value;
+                        confCount++;
+                    }
+                }
+                FlushWord();
+
+                if (words.Count > 0)
+                    return words;
+            }
+        }
+
+        // Reliable token timestamps unavailable: never fabricate word timings; fall back to segment boundary.
+        return new[]
+        {
+            new AsyncSttToken(
+                segmentText,
+                segmentStartMs,
+                segmentEndMs,
+                null,
+                language,
+                segmentConfidence,
+                TokenTimingPrecision.Segment)
+        };
     }
 
     /// <summary>

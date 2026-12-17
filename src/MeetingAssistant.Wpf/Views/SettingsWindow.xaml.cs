@@ -9,13 +9,22 @@ public partial class SettingsWindow : Window
 {
     private readonly AppSettings _settings;
     private readonly ISecretStore _secretStore;
+    private readonly ISonioxSecretStore _sonioxSecretStore;
     private readonly ApiSecrets _existingSecrets;
+    private bool _hasExistingSonioxKey;
+    private bool _clearSonioxKeyRequested;
     private readonly LocalModelManager _models;
     private readonly MeetingAssistant.Core.Data.IMeetingRepository? _repository;
     private CancellationTokenSource? _download;
     private CancellationTokenSource? _diarizationDownload;
 
-    public SettingsWindow(AppSettings settings, ISecretStore secretStore, AudioDeviceWatcher deviceWatcher, LocalModelManager models, MeetingAssistant.Core.Data.IMeetingRepository? repository = null)
+    public SettingsWindow(
+        AppSettings settings,
+        ISecretStore secretStore,
+        AudioDeviceWatcher deviceWatcher,
+        LocalModelManager models,
+        MeetingAssistant.Core.Data.IMeetingRepository? repository = null,
+        ISonioxSecretStore? sonioxSecretStore = null)
     {
         InitializeComponent();
         MaxHeight = SystemParameters.WorkArea.Height;
@@ -23,6 +32,7 @@ public partial class SettingsWindow : Window
         _settings = settings;
         _models = models;
         _repository = repository;
+        _sonioxSecretStore = sonioxSecretStore ?? new DpapiSonioxSecretStore(settings);
         ModelCombo.ItemsSource = LocalModelManager.Catalog;
         ModelCombo.SelectedItem = LocalModelManager.Catalog.FirstOrDefault(m => m.Id == settings.LocalModelId)
             ?? LocalModelManager.Catalog.FirstOrDefault(m => m.Id == "small")
@@ -31,10 +41,15 @@ public partial class SettingsWindow : Window
         RefreshModelStatus();
         _secretStore = secretStore;
         _existingSecrets = secretStore.Load();
+        _hasExistingSonioxKey = _sonioxSecretStore.HasSonioxAsyncApiKey();
         AiProviderLabel.Text = AppText.Format("Message202", (_settings.OpenAiReportModel));
         StoragePathLabel.Text = _settings.RecordingsDirectory;
 
         SetKeyStatus(OpenAiStatusLabel, !string.IsNullOrWhiteSpace(_existingSecrets.OpenAiApiKey));
+        SetKeyStatus(SonioxStatusLabel, _hasExistingSonioxKey);
+        SonioxModelBox.Text = string.IsNullOrWhiteSpace(_settings.SonioxAsyncModel)
+            ? AppSettings.DefaultSonioxAsyncModel
+            : _settings.SonioxAsyncModel;
 
         var devices = deviceWatcher.GetCaptureDevices();
         MicComboBox.ItemsSource = devices;
@@ -46,7 +61,7 @@ public partial class SettingsWindow : Window
         OpenAiModelBox.Text = _settings.OpenAiReportModel;
         InputBudgetBox.Text = _settings.AnalysisInputTokenLimit.ToString();
         OutputBudgetBox.Text = _settings.AnalysisOutputTokenLimit.ToString();
-        PrefLangCombo.SelectedIndex = _settings.PreferredLanguage == "en" ? 2 : _settings.PreferredLanguage == "tr" ? 1 : 0;
+        PrefLangCombo.SelectedIndex = _settings.PreferredLanguage == "mixed" ? 3 : _settings.PreferredLanguage == "en" ? 2 : _settings.PreferredLanguage == "tr" ? 1 : 0;
 
         MinSpkSlider.Value = Math.Clamp(_settings.MinSpeakerTotalSec, 5, 15);
         MaxMinSlider.Value = Math.Clamp(_settings.MaxMeetingMinutes, 15, 120);
@@ -55,6 +70,7 @@ public partial class SettingsWindow : Window
 
         LiveVadCheck.IsChecked = _settings.EnableLiveMicVadGate;
         HpfCheck.IsChecked = _settings.EnableOptionalHighPassFilter;
+        VoiceProfilesCheck.IsChecked = _settings.EnableLocalVoiceProfiles;
         AutoReportCheck.IsChecked = _settings.AutoGenerateReport;
         AutoDiarizationCheck.IsChecked = _settings.EnableAutomaticDiarization;
         RefreshDiarizationStatus();
@@ -82,11 +98,20 @@ public partial class SettingsWindow : Window
     {
         AiProviderLabel.Text = AppText.Format("Message202", _settings.OpenAiReportModel);
         SetKeyStatus(OpenAiStatusLabel, !string.IsNullOrWhiteSpace(_existingSecrets.OpenAiApiKey));
+        SetKeyStatus(SonioxStatusLabel, !_clearSonioxKeyRequested && (_hasExistingSonioxKey || !string.IsNullOrWhiteSpace(SonioxKeyBox.Password)));
         MinSpkValueText.Text = AppText.Format("Message203", MinSpkSlider.Value);
         MaxMinValueText.Text = AppText.Format("Message204", MaxMinSlider.Value);
         MicComboBox.Items.Refresh();
         RefreshModelStatus();
         RefreshDiarizationStatus();
+    }
+
+    private void OnClearSonioxKey(object sender, RoutedEventArgs e)
+    {
+        SonioxKeyBox.Clear();
+        _clearSonioxKeyRequested = true;
+        _hasExistingSonioxKey = false;
+        SetKeyStatus(SonioxStatusLabel, false);
     }
 
     protected override void OnClosed(EventArgs e)
@@ -119,7 +144,8 @@ public partial class SettingsWindow : Window
     {
         if (!_settings.TryParseAnalysisLimits(InputBudgetBox.Text, OutputBudgetBox.Text, out var inputLimit, out var outputLimit)
             || LocalNameBox.Text.Trim().Length > 120
-            || !System.Text.RegularExpressions.Regex.IsMatch(OpenAiModelBox.Text.Trim(), @"^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$"))
+            || !System.Text.RegularExpressions.Regex.IsMatch(OpenAiModelBox.Text.Trim(), @"^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$")
+            || !System.Text.RegularExpressions.Regex.IsMatch(SonioxModelBox.Text.Trim(), @"^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$"))
         {
             ConfirmationDialog.ShowMessage(AppText.Get("Settings.InvalidInput"), AppText.Get("SettingsTitle"));
             return;
@@ -131,21 +157,34 @@ public partial class SettingsWindow : Window
             Environment.GetEnvironmentVariable("MEETING_ASSISTANT_OFFLINE") != "1")
             _secretStore.Save(new ApiSecrets(newOpenAi));
 
+        // Soniox Async key is stored in its own separate, versioned DPAPI record; saving/clearing never touches OpenAI.
+        if (_clearSonioxKeyRequested && string.IsNullOrWhiteSpace(SonioxKeyBox.Password))
+        {
+            _sonioxSecretStore.ClearSonioxAsyncApiKey();
+        }
+        else if (!string.IsNullOrWhiteSpace(SonioxKeyBox.Password))
+        {
+            _sonioxSecretStore.SaveSonioxAsyncApiKey(SonioxKeyBox.Password.Trim());
+        }
+
         if (MicComboBox.SelectedItem is AudioInputDeviceInfo mic)
             _settings.SelectedMicrophoneDeviceId = mic.DeviceId;
 
         _settings.LocalUserDisplayName = string.IsNullOrWhiteSpace(LocalNameBox.Text) ? "Ben" : LocalNameBox.Text.Trim();
         if (!string.IsNullOrWhiteSpace(OpenAiModelBox.Text))
             _settings.OpenAiReportModel = OpenAiModelBox.Text.Trim();
+        if (!string.IsNullOrWhiteSpace(SonioxModelBox.Text))
+            _settings.SonioxAsyncModel = SonioxModelBox.Text.Trim();
         _settings.AnalysisInputTokenLimit = inputLimit;
         _settings.AnalysisOutputTokenLimit = outputLimit;
         if (ModelCombo.SelectedItem is LocalModel model) _settings.LocalModelId = model.Id;
         _settings.LocalRuntime = RuntimeCombo.SelectedIndex == 1 ? "cpu" : "auto";
-        _settings.PreferredLanguage = PrefLangCombo.SelectedIndex == 2 ? "en" : PrefLangCombo.SelectedIndex == 1 ? "tr" : "auto";
+        _settings.PreferredLanguage = PrefLangCombo.SelectedIndex == 3 ? "mixed" : PrefLangCombo.SelectedIndex == 2 ? "en" : PrefLangCombo.SelectedIndex == 1 ? "tr" : "auto";
         _settings.MinSpeakerTotalSec = MinSpkSlider.Value;
         _settings.MaxMeetingMinutes = (int)MaxMinSlider.Value;
         _settings.EnableLiveMicVadGate = LiveVadCheck.IsChecked == true;
         _settings.EnableOptionalHighPassFilter = HpfCheck.IsChecked == true;
+        _settings.EnableLocalVoiceProfiles = VoiceProfilesCheck.IsChecked == true;
         _settings.AutoGenerateReport = AutoReportCheck.IsChecked == true;
         _settings.EnableAutomaticDiarization = AutoDiarizationCheck.IsChecked == true;
         _settings.Save();
