@@ -63,6 +63,10 @@ public sealed class AnalysisCacheIntegrationTests : IDisposable
                 return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("{\"error\":{\"message\":\"upstream down\"}}", Encoding.UTF8, "application/json") };
 
             var reportNode = AiOptimizationTests.ReportJson();
+            reportNode["meeting_type_evidence"] = new System.Text.Json.Nodes.JsonArray(
+                new System.Text.Json.Nodes.JsonObject { ["segment_id"] = seg.Id, ["quote"] = "We decided to ship Sprint 4B caching today." });
+            reportNode["executive_summary_evidence"] = new System.Text.Json.Nodes.JsonArray(
+                new System.Text.Json.Nodes.JsonObject { ["segment_id"] = seg.Id, ["quote"] = "We decided to ship Sprint 4B caching today." });
             reportNode["action_items"] = new System.Text.Json.Nodes.JsonArray();
             var reportJson = reportNode.ToJsonString();
             var payload = JsonSerializer.Serialize(new

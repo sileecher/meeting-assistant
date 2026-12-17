@@ -128,7 +128,7 @@ public sealed class OpenAiGpt54MiniProvider : IReportProvider
                             validationIssues: [new("$", "incomplete_completion")]);
                     var content = message.GetProperty("content").GetString();
                     if (string.IsNullOrWhiteSpace(content)) throw new JsonException("Empty content.");
-                    var validation = StructuredReportValidator.Validate(content, BuildStrictReportJsonSchema(), request);
+                    var validation = StructuredReportValidator.Validate(content, schema, request, prepared);
                     if (!validation.IsAcceptable)
                         throw new AnalysisProviderException(ProviderFailureKind.MalformedResponse, false, usage: usage,
                             validationIssues: validation.Issues);

@@ -52,6 +52,8 @@ public sealed class MeetingRecord
     public string AudioSettingsJson { get; set; } = "{}";
     public int RetryCount { get; set; }
     public string? ErrorMessage { get; set; }
+    public bool IsMeetingDateVerified { get; set; }
+    public string? ActiveTranscriptRunId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
@@ -71,6 +73,15 @@ public sealed class SpeakerRecord
     public string? VoiceProfileId { get; set; }
     public long SampleStartMs { get; set; }
     public long SampleEndMs { get; set; }
+    public string? AutomaticRawLabel { get; set; }
+    public string? SuggestedProfileName { get; set; }
+    public string? VerifiedDisplayName { get; set; }
+    public string? RunId { get; set; }
+
+    public bool IsUnknownSpeaker =>
+        string.IsNullOrWhiteSpace(RawLabel)
+            ? string.IsNullOrWhiteSpace(DisplayName)
+            : Pipeline.SpeakerLabelNormalizer.IsUnknownLabel(RawLabel);
 }
 
 public sealed class TranscriptSegment
@@ -88,8 +99,30 @@ public sealed class TranscriptSegment
     public bool IsExcludedFromReport { get; set; }
     public string Text { get; set; } = string.Empty;
     public string? EditedText { get; set; }
+    public string? RunId { get; set; }
+    public string? StableSegmentKey { get; set; }
+    public string SourceTokensJson { get; set; } = "[]";
+    public string ReviewReasonsJson { get; set; } = "[]";
+    public bool IsRedacted { get; set; }
 
     public string EffectiveText => string.IsNullOrWhiteSpace(EditedText) ? Text : EditedText!;
+
+    public bool NeedsReview => !string.IsNullOrWhiteSpace(ReviewReasonsJson) && ReviewReasonsJson != "[]";
+
+    public IReadOnlyList<SegmentReviewReason> GetReviewReasons()
+    {
+        if (string.IsNullOrWhiteSpace(ReviewReasonsJson) || ReviewReasonsJson == "[]")
+            return Array.Empty<SegmentReviewReason>();
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<List<SegmentReviewReason>>(ReviewReasonsJson)
+                ?? (IReadOnlyList<SegmentReviewReason>)Array.Empty<SegmentReviewReason>();
+        }
+        catch
+        {
+            return Array.Empty<SegmentReviewReason>();
+        }
+    }
 }
 
 public sealed class SegmentTranslation
@@ -154,3 +187,83 @@ public sealed record AggregateUsageSummary(
     int UnknownUsageAttempts,
     decimal? TotalEstimatedCost,
     string? CostCurrency);
+
+public sealed class TranscriptRunRecord
+{
+    public string RunId { get; set; } = Guid.NewGuid().ToString("N");
+    public string MeetingId { get; set; } = string.Empty;
+    public int VersionNumber { get; set; } = 1;
+    public string Provider { get; set; } = "whisper_local";
+    public string ModelVersion { get; set; } = string.Empty;
+    public string SourceChannel { get; set; } = "All";
+    public JobOperationKind OperationKind { get; set; } = JobOperationKind.LocalTranscribe;
+    public string TriggerAction { get; set; } = "user_transcribe";
+    public string? BasedOnRunId { get; set; }
+    public string EffectiveOptionsJson { get; set; } = "{}";
+    public string Status { get; set; } = "Working";
+    public bool IsActive { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? CompletedAt { get; set; }
+}
+
+public sealed class RawTrackTranscriptCacheEntry
+{
+    public string CacheKey { get; set; } = string.Empty;
+    public string MeetingId { get; set; } = string.Empty;
+    public AudioChannelKind Channel { get; set; } = AudioChannelKind.Single;
+    public string AudioHash { get; set; } = string.Empty;
+    public string PrepVersion { get; set; } = "v1";
+    public string Provider { get; set; } = "whisper_local";
+    public string ModelVersion { get; set; } = string.Empty;
+    public string Language { get; set; } = "auto";
+    public string EffectiveOptionsJson { get; set; } = "{}";
+    public string ResultJson { get; set; } = "{}";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class DiarizationCacheEntry
+{
+    public string CacheKey { get; set; } = string.Empty;
+    public string MeetingId { get; set; } = string.Empty;
+    public AudioChannelKind Channel { get; set; } = AudioChannelKind.Single;
+    public string RawTranscriptCacheKey { get; set; } = string.Empty;
+    public string DiarizationModel { get; set; } = "sherpa_onnx_v1";
+    public float ClusterThreshold { get; set; } = 0.50f;
+    public int? ExpectedSpeakerCount { get; set; }
+    public string SegmentsJson { get; set; } = "[]";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class RemoteJobRecord
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string MeetingId { get; set; } = string.Empty;
+    public string RunId { get; set; } = string.Empty;
+    public AudioChannelKind Channel { get; set; } = AudioChannelKind.Single;
+    public string Provider { get; set; } = "soniox_async";
+    public RemoteJobState State { get; set; } = RemoteJobState.Preflight;
+    public RemoteCleanupState CleanupState { get; set; } = RemoteCleanupState.None;
+    public string? RemoteFileId { get; set; }
+    public string? RemoteTranscriptionId { get; set; }
+    public string ClientReferenceId { get; set; } = string.Empty;
+    public string ConsentFingerprint { get; set; } = string.Empty;
+    public string ModelVersion { get; set; } = string.Empty;
+    public string LanguageHintsJson { get; set; } = "[]";
+    public long AudioDurationMs { get; set; }
+    public bool TranscriptionDeleted { get; set; }
+    public bool FileDeleted { get; set; }
+    public string? LastErrorCode { get; set; }
+    public string? LastErrorMessage { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed record TranscriptVersionComparison(
+    string PreviousRunId,
+    string CandidateRunId,
+    int MatchedSegmentCount,
+    int AmbiguousSegmentCount,
+    int UnmatchedPreviousCount,
+    int UnmatchedCandidateCount,
+    int CarriedSpeakerCount,
+    int PreservedRestrictionCount);

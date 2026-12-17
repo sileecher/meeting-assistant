@@ -1,73 +1,339 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using MeetingAssistant.Core.Models;
+using MeetingAssistant.Core.Pipeline;
 using MeetingAssistant.Core.Providers;
 
 namespace MeetingAssistant.Core.Analysis;
 
-public sealed record ReportValidationIssue(string Path, string Code, bool IsError = true);
+public sealed record ReportValidationIssue(string Path, string Code, bool IsError = true, string? Quote = null);
+
 public sealed record StructuredReportValidation(BilingualMeetingReport? Report, IReadOnlyList<ReportValidationIssue> Issues)
 {
     public bool IsStructurallyValid => Report is not null;
     public bool IsAcceptable => IsStructurallyValid && !Issues.Any(i => i.IsError);
 }
 
-/// <summary>Strict shape and source-reference checks, not proof of semantic or bilingual accuracy.</summary>
+/// <summary>
+/// Two-stage structured report validator:
+/// Stage 1 checks strict schema shape, required evidence arrays, segment membership, exact quote containment
+/// (against masked prepared text when masked), speaker attribution certainty, irrelevant/non-speech quotes,
+/// conditional/tentative offers masquerading as definite commitments, and unsupported deadlines.
+/// Stage 2 flags cross-language conflicts (weekdays, quantities/units, polarity), source-vs-claim polarity
+/// inversions, and resolved questions in open_questions with honest review notices.
+/// </summary>
 public static class StructuredReportValidator
 {
-    public static StructuredReportValidation Validate(string json, JsonObject schema, ReportGenerationRequest request)
+    private static readonly Regex GreetingOrFillerQuoteRegex = new(
+        @"^\s*(?:hello|hi|hey|good\s+(?:morning|afternoon|evening)|welcome|thanks|thank\s+you|okay|ok|merhaba|selam|günaydın|iyi\s+(?:günler|akşamlar)|hoş\s+geldiniz|teşekkürler|sağ\s+ol|tamam)(?:\s+(?:everyone|everybody|all|folks|team|arkadaşlar|herkese|ekip))?[\s\p{P}]*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex ConditionalOrTentativeRegex = new(
+        @"\b(?:if\s+needed|if\s+you\s+(?:want|need|'d\s+like)|can\s+help\s+if|could\s+help\s+if|maybe|might|perhaps|i\s+guess|not\s+sure\s+if|possibly|gerekirse|isterseniz|ihtiyaç\s+olursa|yardımcı\s+olabilirim|belki|sanırım|galiba|olabilir)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex ExplicitCommitmentRegex = new(
+        @"\b(?:i\s+will|i'll|we\s+will|we'll|going\s+to|assigned\s+to|will\s+(?:send|prepare|look|check|handle|create|update|share|deliver|follow|fix|write|research)|göndereceğim|hazırlayacağım|araştıracağım|bakacağım|yapacağım|paylaşacağım|üstleniyorum|hallederim|tamamlayacağım)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex BareQuantityWithoutDateRegex = new(
+        @"^\s*\d+\s*(?:work\s+orders?|orders?|items?|users?|tickets?|minutes?|seconds?|hours?|mb|gb|%|iş\s+emri|adet|kişi|dakika|saniye|saat)?\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex DateLikeCueRegex = new(
+        @"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|pazartesi|sal[ıi]|çarşamba|perşembe|cuma|cumartesi|pazar|today|tomorrow|next\s+week|this\s+week|end\s+of|eod|eow|q[1-4]|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık|bugün|yarın|gelecek\s+hafta|bu\s+hafta|haftaya|ayın|\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}/\d{1,2})\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex InlineAnsweredQuestionRegex = new(
+        @"\?\s*(?:yes|yeah|yep|no|nope|correct|right|sure|exactly|already|it\s+is|we\s+do|they\s+do|evet|hayır|doğru|kesinlikle|zaten|destekliyor|çalışıyor|var|yok)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    public static StructuredReportValidation Validate(
+        string json,
+        JsonObject schema,
+        ReportGenerationRequest request,
+        PreparedTranscript? precomputedView = null)
     {
         var issues = new List<ReportValidationIssue>();
         JsonDocument document;
         try { document = JsonDocument.Parse(json); }
         catch (JsonException) { return new(null, [new("$", "malformed_json")]); }
+
         using (document)
         {
             Check(document.RootElement, schema, "$", issues);
             if (issues.Count > 0) return new(null, issues);
+
             var report = JsonSerializer.Deserialize<BilingualMeetingReport>(json)!;
-            var prepared = TranscriptPreparation.Prepare(request);
+            var prepared = precomputedView ?? TranscriptPreparation.Prepare(request);
             var excluded = prepared.ExcludedSegmentIds.ToHashSet();
             var segments = request.ActiveSegments.Where(s => !excluded.Contains(s.Id)).ToDictionary(s => s.Id);
             var speakers = request.ActiveSpeakers.ToDictionary(s => s.Id, StringComparer.Ordinal);
+
+            report.TranscriptRunId = prepared.TranscriptRunId;
+            report.WasMasked = prepared.WasMasked;
+
+            // Validate top-level evidence arrays (v2 schema: meeting_type_evidence, executive_summary_evidence)
+            report.MeetingTypeEvidence = ValidateEvidenceList(
+                report.MeetingTypeEvidence, "$.meeting_type_evidence", segments, prepared, issues, requireSubstantive: true);
+            report.ExecutiveSummaryEvidence = ValidateEvidenceList(
+                report.ExecutiveSummaryEvidence, "$.executive_summary_evidence", segments, prepared, issues, requireSubstantive: true);
+
+            // Validate topics[].evidence
+            for (int tIdx = 0; tIdx < report.Topics.Count; tIdx++)
+            {
+                var topic = report.Topics[tIdx];
+                string tPath = $"$.topics[{tIdx}]";
+                topic.Evidence = ValidateEvidenceList(
+                    topic.Evidence, tPath + ".evidence", segments, prepared, issues, requireSubstantive: true);
+
+                // Check bilingual consistency on topic title & summary
+                CheckBilingualAndSourceSemantics(topic.Title, topic.Evidence, tPath + ".title", issues, null);
+                CheckBilingualAndSourceSemantics(topic.Summary, topic.Evidence, tPath + ".summary", issues, null);
+                if (issues.Any(i => i.Path.StartsWith(tPath, StringComparison.Ordinal)))
+                    topic.Unverified = true;
+            }
+
+            // Validate all evidence-bearing items
             int index = 0;
             foreach (var item in report.GetEvidenceItems())
             {
                 string path = $"$.evidence_items[{index++}]";
-                if (item.Evidence.Count == 0) issues.Add(new(path, "missing_evidence"));
-                var restored = new List<EvidenceCitation>();
-                foreach (var citation in item.Evidence)
-                {
-                    if (!segments.TryGetValue(citation.SegmentId, out var segment))
-                    { issues.Add(new(path, "invalid_segment_id")); continue; }
-                    string? originalQuote = FindOriginalQuote(segment.EffectiveText, citation.Quote);
-                    if (originalQuote is null) issues.Add(new(path, "quote_not_in_segment"));
-                    else restored.Add(citation with { Quote = originalQuote });
-                }
-                // Restore only source whitespace so the unchanged downstream exact-quote validator works.
+                var itemNotices = new List<ReportReviewNotice>();
+                var restored = ValidateEvidenceList(item.Evidence, path, segments, prepared, issues, requireSubstantive: true);
                 item.Evidence = restored;
-                if (item is SpeakerViewpoint viewpoint &&
-                    (viewpoint.SpeakerId is null || !speakers.ContainsKey(viewpoint.SpeakerId) ||
-                     !restored.Any(c => segments[c.SegmentId].SpeakerId == viewpoint.SpeakerId)))
-                    issues.Add(new(path, "unsupported_viewpoint_speaker"));
-                if (item is ReportActionItem action)
+                item.EvidenceSegmentIds = restored.Select(c => c.SegmentId).Distinct().ToList();
+
+                if (item is SpeakerViewpoint viewpoint)
                 {
-                    if (action.AssigneeSpeakerId is null) issues.Add(new(path, "unspecified_assignee", false));
-                    else if (!speakers.TryGetValue(action.AssigneeSpeakerId, out var speaker) ||
+                    var resolvedId = viewpoint.SpeakerId is null ? null : prepared.ResolveSpeakerId(viewpoint.SpeakerId);
+                    viewpoint.SpeakerId = resolvedId;
+                    if (resolvedId is null || !speakers.TryGetValue(resolvedId, out var speaker) ||
+                        !restored.Any(c => segments[c.SegmentId].SpeakerId == resolvedId))
+                    {
+                        issues.Add(new(path, "unsupported_viewpoint_speaker", true));
+                    }
+                    else
+                    {
+                        viewpoint.SpeakerName = speaker.DisplayName;
+                    }
+                    CheckBilingualAndSourceSemantics(viewpoint.Stance, restored, path, issues, itemNotices);
+                }
+                else if (item is ReportActionItem action)
+                {
+                    var resolvedAssigneeId = action.AssigneeSpeakerId is null ? null : prepared.ResolveSpeakerId(action.AssigneeSpeakerId);
+                    action.AssigneeSpeakerId = resolvedAssigneeId;
+
+                    // Reject actions derived solely from background/non-speech segments
+                    if (restored.Count > 0 && restored.All(c =>
+                    {
+                        var r = segments[c.SegmentId].GetReviewReasons();
+                        return r.Contains(SegmentReviewReason.BackgroundCandidate) || r.Contains(SegmentReviewReason.NonSpeech);
+                    }))
+                    {
+                        issues.Add(new(path, "unsupported_background_action", true, restored[0].Quote));
+                    }
+
+                    // Block conditional offers / tentative hedges masquerading as definite actions
+                    if (restored.Count > 0 && IsTentativeWithoutCommitment(restored))
+                    {
+                        issues.Add(new(path, "tentative_action_commitment", true, restored[0].Quote));
+                        itemNotices.Add(new(path, "tentative_action_commitment", AppText.Get("Report.SemanticCheckRequired"), restored[0].Quote, IsBlocking: true));
+                    }
+
+                    if (resolvedAssigneeId is null)
+                    {
+                        issues.Add(new(path, "unspecified_assignee", false));
+                    }
+                    else if (!speakers.TryGetValue(resolvedAssigneeId, out var speaker) ||
                         !restored.Any(c => segments[c.SegmentId].SpeakerId == speaker.Id ||
                             (!string.IsNullOrWhiteSpace(speaker.DisplayName) && c.Quote.Contains(speaker.DisplayName, StringComparison.OrdinalIgnoreCase))))
-                        issues.Add(new(path, "unsupported_assignee"));
-                    if (action.DueDateText is null) issues.Add(new(path, "unspecified_deadline", false));
+                    {
+                        issues.Add(new(path, "unsupported_assignee", true));
+                    }
+                    else if (IsAttributionUncertain(speaker, restored, segments))
+                    {
+                        // Do not allow definite owner assignment when speaker/segment attribution is uncertain, mixed, unknown, or flagged for review
+                        issues.Add(new(path, "uncertain_assignee", true, restored.FirstOrDefault()?.Quote));
+                        action.Assignee = null;
+                    }
+
+                    if (action.DueDateText is null)
+                    {
+                        issues.Add(new(path, "unspecified_deadline", false));
+                    }
+                    else if (IsNonDeadlineQuantity(action.DueDateText))
+                    {
+                        issues.Add(new(path, "invalid_deadline_value", true, action.DueDateText));
+                    }
                     else
                     {
                         var sourceDeadline = restored.Select(c => FindOriginalQuote(c.Quote, action.DueDateText)).FirstOrDefault(q => q is not null);
-                        if (sourceDeadline is null) issues.Add(new(path, "unsupported_deadline"));
-                        else action.DueDateText = sourceDeadline;
+                        if (sourceDeadline is null)
+                            issues.Add(new(path, "unsupported_deadline", true, action.DueDateText));
+                        else
+                            action.DueDateText = sourceDeadline;
                     }
+
+                    CheckBilingualAndSourceSemantics(action.Task, restored, path, issues, itemNotices);
+                }
+                else if (item is GroundedStatement statement)
+                {
+                    bool isOpenQuestion = report.OpenQuestions.Contains(statement);
+                    if (isOpenQuestion && restored.Any(c => IsQuestionResolvedInSegment(segments[c.SegmentId].EffectiveText, c.Quote)))
+                    {
+                        issues.Add(new(path, "resolved_question_in_open_questions", false, restored[0].Quote));
+                        itemNotices.Add(new(path, "resolved_question_in_open_questions", AppText.Get("Report.SemanticCheckRequired"), restored[0].Quote, IsBlocking: false));
+                        statement.Unverified = true;
+                    }
+                    CheckBilingualAndSourceSemantics(statement.Text, restored, path, issues, itemNotices);
+                }
+
+                if (itemNotices.Count > 0)
+                {
+                    item.ReviewNotices = itemNotices;
+                    item.Unverified = true;
                 }
             }
+
+            var topNotices = issues
+                .Where(i => i.Code is not ("unspecified_assignee" or "unspecified_deadline"))
+                .Select(i => new ReportReviewNotice(i.Path, i.Code, AppText.Get("Report.SemanticCheckRequired"), i.Quote, i.IsError))
+                .ToList();
+            if (topNotices.Count > 0)
+                report.ReviewNotices = topNotices;
+
             return new(report, issues);
+        }
+    }
+
+    private static List<EvidenceCitation> ValidateEvidenceList(
+        IReadOnlyList<EvidenceCitation> citations,
+        string path,
+        IReadOnlyDictionary<long, TranscriptSegment> segments,
+        PreparedTranscript prepared,
+        List<ReportValidationIssue> issues,
+        bool requireSubstantive)
+    {
+        if (citations.Count == 0)
+        {
+            issues.Add(new(path, "missing_evidence", true));
+            return new List<EvidenceCitation>();
+        }
+
+        var restored = new List<EvidenceCitation>();
+        foreach (var citation in citations)
+        {
+            if (!segments.TryGetValue(citation.SegmentId, out var segment))
+            {
+                issues.Add(new(path, "invalid_segment_id", true, citation.Quote));
+                continue;
+            }
+            var expectedText = prepared.EffectiveTextBySegmentId is not null &&
+                prepared.EffectiveTextBySegmentId.TryGetValue(segment.Id, out var masked)
+                ? masked
+                : segment.EffectiveText;
+            string? originalQuote = FindOriginalQuote(expectedText, citation.Quote);
+            if (originalQuote is null)
+                issues.Add(new(path, "quote_not_in_segment", true, citation.Quote));
+            else
+                restored.Add(citation with { Quote = originalQuote });
+        }
+
+        if (requireSubstantive && restored.Count > 0 && restored.All(c => IsNonSubstantiveEvidenceQuote(c.Quote)))
+        {
+            issues.Add(new(path, "irrelevant_evidence", true, restored[0].Quote));
+        }
+
+        return restored;
+    }
+
+    internal static bool IsNonSubstantiveEvidenceQuote(string? quote)
+    {
+        if (string.IsNullOrWhiteSpace(quote))
+            return true;
+        var trimmed = quote.Trim();
+        if (TranscriptPostProcessor.IsNonSpeechMarker(trimmed))
+            return true;
+        if (TranscriptPostProcessor.IsPureFillerText(trimmed))
+            return true;
+        if (GreetingOrFillerQuoteRegex.IsMatch(trimmed))
+            return true;
+        return false;
+    }
+
+    internal static bool IsTentativeWithoutCommitment(IReadOnlyList<EvidenceCitation> citations)
+    {
+        bool anyTentative = citations.Any(c => ConditionalOrTentativeRegex.IsMatch(c.Quote));
+        if (!anyTentative)
+            return false;
+        bool anyCommitment = citations.Any(c => ExplicitCommitmentRegex.IsMatch(c.Quote));
+        return !anyCommitment;
+    }
+
+    internal static bool IsAttributionUncertain(
+        SpeakerRecord speaker,
+        IReadOnlyList<EvidenceCitation> citations,
+        IReadOnlyDictionary<long, TranscriptSegment> segments)
+    {
+        if (speaker.IsUnknownSpeaker || speaker.NeedsReview)
+            return true;
+        foreach (var c in citations)
+        {
+            if (!segments.TryGetValue(c.SegmentId, out var seg))
+                continue;
+            var reasons = seg.GetReviewReasons();
+            if (reasons.Contains(SegmentReviewReason.UnknownSpeaker) ||
+                reasons.Contains(SegmentReviewReason.PossibleSpeakerChange) ||
+                reasons.Contains(SegmentReviewReason.OverlappingSpeech) ||
+                reasons.Contains(SegmentReviewReason.BackgroundCandidate))
+                return true;
+        }
+        return false;
+    }
+
+    internal static bool IsNonDeadlineQuantity(string dueDateText)
+    {
+        var trimmed = dueDateText.Trim();
+        if (DateLikeCueRegex.IsMatch(trimmed))
+            return false;
+        return BareQuantityWithoutDateRegex.IsMatch(trimmed);
+    }
+
+    internal static bool IsQuestionResolvedInSegment(string segmentText, string quote)
+    {
+        if (InlineAnsweredQuestionRegex.IsMatch(segmentText))
+            return true;
+        // Also check if segment has '?' followed by a non-question declarative sentence >= 2 words
+        int qIdx = segmentText.IndexOf('?');
+        if (qIdx >= 0 && qIdx + 2 < segmentText.Length)
+        {
+            var after = segmentText[(qIdx + 1)..].Trim();
+            if (after.Length >= 3 && !after.Contains('?'))
+            {
+                var words = after.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (words.Length >= 2)
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static void CheckBilingualAndSourceSemantics(
+        LocalizedText text,
+        IReadOnlyList<EvidenceCitation> citations,
+        string path,
+        List<ReportValidationIssue> issues,
+        List<ReportReviewNotice>? itemNotices)
+    {
+        var semanticConflicts = ReportValidator.DetectSemanticConflicts(text, citations);
+        foreach (var code in semanticConflicts)
+        {
+            var quote = citations.FirstOrDefault()?.Quote;
+            issues.Add(new(path, code, IsError: false, Quote: quote));
+            itemNotices?.Add(new(path, code, AppText.Get("Report.SemanticCheckRequired"), quote, IsBlocking: false));
         }
     }
 
@@ -81,7 +347,7 @@ public static class StructuredReportValidator
         return match.Success ? match.Value : null;
     }
 
-    // Validates the subset used by the existing strict schema, including duplicate/extra fields.
+    // Validates the subset used by the strict JSON schema, including duplicate/extra fields.
     private static void Check(JsonElement value, JsonObject schema, string path, List<ReportValidationIssue> issues)
     {
         var typeNode = schema["type"]!;

@@ -55,7 +55,23 @@
                             <ComboBoxItem Content="{DynamicResource Local.Auto}"/>
                             <ComboBoxItem Content="{DynamicResource UiTurkce}"/>
                             <ComboBoxItem Content="{DynamicResource UiEnglish}"/>
+                            <ComboBoxItem Content="{DynamicResource Local.LanguageMixed}"/>
                         </ComboBox>
+                    </StackPanel>
+                </Border>
+                <TextBlock Text="{DynamicResource Soniox.SectionHeading}" Style="{StaticResource SectionHeading}"/>
+                <Border Style="{StaticResource InformationCard}">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Soniox.PrivacyNote}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                        <TextBlock x:Name="SonioxStatusLabel"/>
+                        <TextBlock Text="{DynamicResource Soniox.ApiKeyLabel}"/>
+                        <PasswordBox x:Name="SonioxKeyBox" AutomationProperties.AutomationId="SonioxKeyBox" AutomationProperties.Name="{DynamicResource Soniox.ApiKeyLabel}"/>
+                        <WrapPanel Margin="0,4,0,8">
+                            <Button x:Name="ClearSonioxKeyButton" AutomationProperties.AutomationId="ClearSonioxKeyButton" Content="{DynamicResource Soniox.ClearKey}" Click="OnClearSonioxKey"/>
+                        </WrapPanel>
+                        <TextBlock Text="{DynamicResource Soniox.ModelLabel}"/>
+                        <TextBox x:Name="SonioxModelBox" AutomationProperties.AutomationId="SonioxModelBox" AutomationProperties.Name="{DynamicResource Soniox.ModelLabel}"/>
+                        <TextBlock Text="{DynamicResource UiAnahtarlarWindowsDpapiIleSifrelenirBosAlanMevcutAnahtarKorur}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                     </StackPanel>
                 </Border>
                 <TextBlock Text="{DynamicResource UiAiAnalizi}" Style="{StaticResource SectionHeading}"/>
@@ -90,6 +106,8 @@
                         <Slider x:Name="MinSpkSlider" Minimum="5" Maximum="15" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="OnMinSpkSliderChanged" AutomationProperties.Name="{DynamicResource UiKonusmacIncelemeEsigi}"/>
                         <CheckBox Visibility="Collapsed" x:Name="LiveVadCheck" Content="{DynamicResource UiCanlAltyazdaMikrofonSessizliginiAtlaSileroVad}"/>
                         <CheckBox x:Name="HpfCheck" Content="{DynamicResource UiTranskripsiyonKopyasnda80HzAltndakiUgultuyuAzalt}"/>
+                        <CheckBox x:Name="VoiceProfilesCheck" AutomationProperties.AutomationId="VoiceProfilesCheck" Content="{DynamicResource VoiceProfile.EnableCheckbox}" Margin="0,8,0,4"/>
+                        <TextBlock Text="{DynamicResource VoiceProfile.PrivacyNote}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Expander>
             </StackPanel>

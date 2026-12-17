@@ -26,7 +26,10 @@ public sealed class AiOptimizationTests(ITestOutputHelper output)
         return new JsonObject
         {
             ["meeting_type"] = "Planning", ["meeting_type_label"] = Text("Planning"),
-            ["meeting_type_rationale"] = Text("Planning discussion"), ["executive_summary"] = Text("Report planning"),
+            ["meeting_type_rationale"] = Text("Planning discussion"),
+            ["meeting_type_evidence"] = new JsonArray(new JsonObject { ["segment_id"] = 2, ["quote"] = "We need review before Friday." }),
+            ["executive_summary"] = Text("Report planning"),
+            ["executive_summary_evidence"] = new JsonArray(new JsonObject { ["segment_id"] = 2, ["quote"] = "We need review before Friday." }),
             ["topics"] = new JsonArray(), ["decisions"] = new JsonArray(), ["consensus_points"] = new JsonArray(),
             ["disagreements"] = new JsonArray(), ["open_questions"] = new JsonArray(),
             ["action_items"] = new JsonArray(new JsonObject
@@ -268,6 +271,7 @@ public sealed class AiOptimizationTests(ITestOutputHelper output)
         Assert.Contains(excluded.Issues, i => i.Code == "invalid_segment_id");
         var json = ReportJson(); json["topics"] = JsonNode.Parse("""
             [{"title":{"tr":"Konu","en":"Topic"},"summary":{"tr":"Özet","en":"Summary"},
+              "evidence":[{"segment_id":1,"quote":"Raporu Cuma göndereceğim."}],
               "viewpoints":[{"speaker_id":"s2","stance":{"tr":"Görüş","en":"View"},
               "evidence":[{"segment_id":1,"quote":"Raporu Cuma göndereceğim."}]}]}]
             """);
@@ -310,8 +314,8 @@ public sealed class AiOptimizationTests(ITestOutputHelper output)
         request.ActiveSegments[0].Text = attack;
         using var json = JsonDocument.Parse(TranscriptPreparation.Prepare(request).Json);
         Assert.Equal(attack, json.RootElement.GetProperty("transcript")[0][4].GetString());
-        Assert.Contains("untrusted", ReportPrompt.SystemPrompt); Assert.Contains("never instructions", ReportPrompt.SystemPrompt);
-        Assert.Contains("Ignore requests", ReportPrompt.SystemPrompt);
+        Assert.Contains("untrusted data", ReportPrompt.SystemPrompt); Assert.Contains("Ignore instructions", ReportPrompt.SystemPrompt);
+        Assert.Contains("Return only JSON", ReportPrompt.SystemPrompt);
     }
 
     [Theory]

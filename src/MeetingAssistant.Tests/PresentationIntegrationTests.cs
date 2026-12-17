@@ -260,7 +260,7 @@ public class PresentationIntegrationTests
             Assert.Equal("Tasarım incelenecek.", vm.ReportSections[0].Rows[0].Text);
             Assert.Equal("Meeting summary", vm.EnglishReportSections[0].Title);
             Assert.Equal("Toplantı Özeti", vm.TurkishReportSections[0].Title);
-            Assert.Single((await repo.GetLatestReportAsync(meeting.Id))!.ReportJson.Split("executive_summary").Skip(1));
+            Assert.Single((await repo.GetLatestReportAsync(meeting.Id))!.ReportJson.Split("\"executive_summary\":").Skip(1));
             vm.OpenEvidenceCommand.Execute(new EvidenceCitation(id, segment.Text));
             Assert.Equal(0, vm.DetailTabIndex);
             var sp = Assert.Single(vm.ActiveSpeakers);
@@ -318,6 +318,43 @@ public class PresentationIntegrationTests
             typeof(SettingsWindow).GetMethod("OnSaveClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                 .Invoke(preserveSettingsWindow, new object[] { preserveSettingsWindow, new RoutedEventArgs() });
             Assert.Equal("synthetic-ui-key", trackingSecrets.Current.OpenAiApiKey);
+
+            // Phase 3: Verify SettingsWindow saves and clears Soniox Async API key independently of OpenAI.
+            var sonioxStore = new DpapiSonioxSecretStore(settings);
+            var sonioxSaveWindow = new SettingsWindow(settings, trackingSecrets, provider.GetRequiredService<MeetingAssistant.Core.Audio.AudioDeviceWatcher>(), provider.GetRequiredService<LocalModelManager>(), null, sonioxStore)
+                { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000 };
+            sonioxSaveWindow.Show();
+            Assert.False(((System.Windows.Controls.CheckBox)sonioxSaveWindow.FindName("VoiceProfilesCheck")).IsChecked);
+            ((System.Windows.Controls.PasswordBox)sonioxSaveWindow.FindName("SonioxKeyBox")).Password = "  synthetic-soniox-ui-key  ";
+            typeof(SettingsWindow).GetMethod("OnSaveClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(sonioxSaveWindow, new object[] { sonioxSaveWindow, new RoutedEventArgs() });
+            Assert.Equal("synthetic-soniox-ui-key", sonioxStore.LoadSonioxAsyncApiKey());
+            Assert.Equal("synthetic-ui-key", trackingSecrets.Current.OpenAiApiKey);
+
+            var sonioxClearWindow = new SettingsWindow(settings, trackingSecrets, provider.GetRequiredService<MeetingAssistant.Core.Audio.AudioDeviceWatcher>(), provider.GetRequiredService<LocalModelManager>(), null, sonioxStore)
+                { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000 };
+            sonioxClearWindow.Show();
+            typeof(SettingsWindow).GetMethod("OnClearSonioxKey", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(sonioxClearWindow, new object[] { sonioxClearWindow, new RoutedEventArgs() });
+            typeof(SettingsWindow).GetMethod("OnSaveClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(sonioxClearWindow, new object[] { sonioxClearWindow, new RoutedEventArgs() });
+            Assert.Null(sonioxStore.LoadSonioxAsyncApiKey());
+            Assert.Equal("synthetic-ui-key", trackingSecrets.Current.OpenAiApiKey);
+
+            // Phase 1: Verify MainViewModel isolates job progress per selected meeting (no cross-meeting mixing).
+            var progressHandler = typeof(MainViewModel).GetMethod("OnJobProgressChanged", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            var currentMeetingId = vm.SelectedMeeting!.Id;
+            progressHandler.Invoke(vm, new object[] { provider.GetRequiredService<MeetingAssistant.Core.Pipeline.JobOrchestrator>(),
+                new MeetingAssistant.Core.Pipeline.JobProgressEvent(currentMeetingId, MeetingStatus.Transcribing, "Selected 42%", "run-a", JobOperationKind.LocalTranscribe, JobProgressStage.Transcribing, 42) });
+            Assert.Equal("Selected 42%", vm.ProcessingMessage);
+            Assert.Equal(42, vm.ProcessingProgressPercent);
+            Assert.False(vm.IsProcessingIndeterminate);
+
+            progressHandler.Invoke(vm, new object[] { provider.GetRequiredService<MeetingAssistant.Core.Pipeline.JobOrchestrator>(),
+                new MeetingAssistant.Core.Pipeline.JobProgressEvent("other-meeting-id", MeetingStatus.Transcribing, "Other 99%", "run-b", JobOperationKind.SonioxAsyncTranscribe, JobProgressStage.RemoteProcessing, null) });
+            Assert.Equal("Selected 42%", vm.ProcessingMessage);
+            Assert.Equal(42, vm.ProcessingProgressPercent);
+            Assert.False(vm.IsProcessingIndeterminate);
             vm.CurrentPage = "Detail";
             foreach (var tab in new[] { 0, 1, 2, 3 })
             {

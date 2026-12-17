@@ -80,3 +80,82 @@ public enum AsyncSttJobStatus
     Completed,
     Failed
 }
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum TokenTimingPrecision
+{
+    Word,
+    Subword,
+    Segment,
+    Approximate,
+    Unknown
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum SegmentReviewReason
+{
+    UnknownSpeaker,
+    PossibleSpeakerChange,
+    OverlappingSpeech,
+    NonSpeech,
+    BackgroundCandidate,
+    ApproximateTiming
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum JobOperationKind
+{
+    LocalTranscribe,
+    RediarizeOnly,
+    RegroupSonioxTokens,
+    SonioxAsyncTranscribe,
+    ResumeJob,
+    GenerateReport
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum JobProgressStage
+{
+    Queued,
+    Preparing,
+    Transcribing,
+    Diarizing,
+    Uploading,
+    RemoteQueued,
+    RemoteProcessing,
+    FetchingTranscript,
+    CleaningUp,
+    Summarizing,
+    ReadyForReview,
+    Completed,
+    Cancelled,
+    Failed
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum RemoteJobState
+{
+    Preflight,
+    UploadPending,
+    Uploaded,
+    CreatePending,
+    Queued,
+    Processing,
+    Completed,
+    TranscriptSaved,
+    AmbiguousUpload,
+    AmbiguousCreate,
+    CancelledLocally,
+    Failed
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum RemoteCleanupState
+{
+    None,
+    Pending,
+    TranscriptionDeleted,
+    Completed,
+    Failed,
+    SkippedOffline
+}
