@@ -111,6 +111,26 @@ public static class SonioxConsentBuilder
 {
     public const long MaxSingleFileDurationMs = 300L * 60L * 1000L; // 300 minutes per Soniox docs
 
+    public static IReadOnlyList<SonioxAudioTrackInput> BuildAudioInputs(
+        IReadOnlyList<RecordedTrackMetadata> tracks, long meetingDurationMs)
+    {
+        var result = new List<SonioxAudioTrackInput>();
+        foreach (var track in tracks.OrderBy(t => t.Channel))
+        {
+            var path = !string.IsNullOrWhiteSpace(track.EncodedM4aPath) && File.Exists(track.EncodedM4aPath)
+                ? track.EncodedM4aPath!
+                : track.PcmPath;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                continue;
+            long durMs = track.SampleRate > 0 && track.TotalSamplesWritten > 0
+                ? track.TotalSamplesWritten * 1000L / track.SampleRate
+                : meetingDurationMs;
+            var hash = TranscriptVersionService.ComputeAudioSha256(path);
+            result.Add(new SonioxAudioTrackInput(track.Channel, path, durMs, hash));
+        }
+        return result;
+    }
+
     public static IReadOnlyList<string> ResolveLanguageHints(string? languageSelection) =>
         (languageSelection ?? "auto").Trim().ToLowerInvariant() switch
         {

@@ -55,13 +55,26 @@ public sealed class ReportValidator
         @"\b(?:değil\w*|yok\w*|hayır|asla|hiç|iptal\w*|reddedil\w*|reddet\w*|karşı|katılmıyorum|istemiyoruz|olmayacak|olmasın|gerek\s+yok)\b|(?:m[ae]y[ae]c[ae][kğ]\w*|m[ae]m[ae](?:s[ıi]\w*|y[aeıi]\w*)?\b|m[ae]d[ıiuü]\w*|m[ıiuü]yor\w*)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
+    // Lexical avoidance / prevention / completeness expressions that faithfully paraphrase a negated source clause
+    // (e.g. "preventing illness" / "korunma" for "not getting sick"; "see all orders" / "sorun" for "cannot be any limits").
+    private static readonly Regex EnglishLexicalAvoidanceRegex = new(
+        @"\b(?:prevent\w*|avoid\w*|omit\w*|leav\w+\s+out|left\s+out|keep\s+out|drop\w*|remov\w*|eliminat\w*|protect\w*|problem\w*|issue\w*|break\w*|unconfirmed|unresolved|see\s+(?:all|everything))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex TurkishLexicalAvoidanceRegex = new(
+        @"\b(?:korun\w*|önle\w*|kaçın\w*|vazgeç\w*|hariç|bırak\w*|çıkarm\w*|kaldır\w*|engel\w*|sorun\w*|problem\w*|kesinleşmedi|belirsiz|tüm\w*|hepsi\w*)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
     public ReportValidationOutcome ValidateAndSanitize(
         BilingualMeetingReport report,
         ReportGenerationRequest request,
         PreparedTranscript? precomputedView = null)
     {
         var prepared = precomputedView ?? TranscriptPreparation.Prepare(request);
-        var segments = request.ActiveSegments.ToDictionary(s => s.Id);
+        var orderedSegments = request.ActiveSegments
+            .OrderBy(s => s.StartMs).ThenBy(s => s.SeqNo).ThenBy(s => s.Id)
+            .ToList();
+        var segments = orderedSegments.ToDictionary(s => s.Id);
         var speakers = request.ActiveSpeakers.ToDictionary(s => s.Id);
         int invalidCitations = 0;
         int unverifiedItems = 0;
@@ -72,6 +85,22 @@ public sealed class ReportValidator
             report.MeetingTypeEvidence = SanitizeCitations(report.MeetingTypeEvidence, segments, prepared, ref invalidCitations);
         if (report.ExecutiveSummaryEvidence.Count > 0)
             report.ExecutiveSummaryEvidence = SanitizeCitations(report.ExecutiveSummaryEvidence, segments, prepared, ref invalidCitations);
+
+        var rationaleConflicts = DetectSemanticConflicts(report.MeetingTypeRationale, report.MeetingTypeEvidence);
+        if (rationaleConflicts.Count > 0)
+        {
+            unverifiedItems++;
+            foreach (var c in rationaleConflicts)
+                notices.Add(new("$.meeting_type_rationale", c, AppText.Get("Report.SemanticCheckRequired"), report.MeetingTypeEvidence.FirstOrDefault()?.Quote));
+        }
+
+        var summaryConflicts = DetectSemanticConflicts(report.ExecutiveSummary, report.ExecutiveSummaryEvidence);
+        if (summaryConflicts.Count > 0)
+        {
+            unverifiedItems++;
+            foreach (var c in summaryConflicts)
+                notices.Add(new("$.executive_summary", c, AppText.Get("Report.SemanticCheckRequired"), report.ExecutiveSummaryEvidence.FirstOrDefault()?.Quote));
+        }
 
         foreach (var topic in report.Topics)
         {
@@ -112,7 +141,7 @@ public sealed class ReportValidator
             {
                 SpeakerViewpoint viewpoint => ValidateViewpoint(viewpoint, speakers, segments, prepared, path, itemNotices),
                 ReportActionItem action => ValidateAction(action, speakers, segments, prepared, path, itemNotices),
-                GroundedStatement statement => ValidateStatement(statement, report.OpenQuestions.Contains(statement), segments, path, itemNotices),
+                GroundedStatement statement => ValidateStatement(statement, report.OpenQuestions.Contains(statement), orderedSegments, segments, path, itemNotices),
                 _ => false
             };
 
@@ -241,6 +270,7 @@ public sealed class ReportValidator
     private static bool ValidateStatement(
         GroundedStatement statement,
         bool isOpenQuestion,
+        IReadOnlyList<TranscriptSegment> orderedSegments,
         IReadOnlyDictionary<long, TranscriptSegment> segments,
         string path,
         List<ReportReviewNotice> notices)
@@ -248,7 +278,7 @@ public sealed class ReportValidator
         AddSemanticNotices(statement.Text, statement.Evidence, path, notices);
         if (isOpenQuestion && statement.Evidence.Any(c =>
             segments.TryGetValue(c.SegmentId, out var seg) &&
-            StructuredReportValidator.IsQuestionResolvedInSegment(seg.EffectiveText, c.Quote)))
+            StructuredReportValidator.IsQuestionResolvedInTranscript(orderedSegments, seg, c.Quote)))
         {
             notices.Add(new(path, "resolved_question_in_open_questions", AppText.Get("Report.SemanticCheckRequired"), statement.Evidence[0].Quote));
             return false;
@@ -268,7 +298,10 @@ public sealed class ReportValidator
     /// cross-language polarity conflicts, and source-vs-claim polarity inversions.
     /// Does NOT guarantee semantic truth; surfaces clear review notices for human verification.
     /// </summary>
-    public static IReadOnlyList<string> DetectSemanticConflicts(LocalizedText text, IReadOnlyList<EvidenceCitation> citations)
+    public static IReadOnlyList<string> DetectSemanticConflicts(
+        LocalizedText text,
+        IReadOnlyList<EvidenceCitation> citations,
+        bool checkSourcePolarity = true)
     {
         var conflicts = new List<string>();
         if (string.IsNullOrWhiteSpace(text.Tr) || string.IsNullOrWhiteSpace(text.En))
@@ -290,12 +323,16 @@ public sealed class ReportValidator
         if (trNeg != enNeg)
             conflicts.Add("bilingual_polarity_mismatch");
 
-        // 4. Source-vs-claim polarity inversion (e.g. source says "not add" / "eklememe" while BOTH TR and EN say "add" / "ekleme")
-        if (citations.Count > 0)
+        // 4. Source-vs-claim polarity inversion (e.g. source says "not add" / "eklememe" while BOTH TR and EN say "add" / "ekleme").
+        //    Only flag when ALL supporting citations for the claim carry explicit negation (avoiding multi-paragraph
+        //    summary noise) AND neither localized text expresses negation or lexical avoidance/prevention.
+        if (checkSourcePolarity && citations.Count > 0)
         {
-            var combinedSource = string.Join(" ", citations.Select(c => c.Quote));
-            bool sourceNeg = HasNegation(combinedSource, isTurkish: false) || HasNegation(combinedSource, isTurkish: true);
-            if (sourceNeg && !trNeg && !enNeg)
+            bool allCitationsNegated = citations.All(c =>
+                HasNegation(c.Quote, isTurkish: false) || HasNegation(c.Quote, isTurkish: true));
+            bool hasLexicalAvoidance = EnglishLexicalAvoidanceRegex.IsMatch(text.En)
+                || TurkishLexicalAvoidanceRegex.IsMatch(text.Tr);
+            if (allCitationsNegated && !trNeg && !enNeg && !hasLexicalAvoidance)
                 conflicts.Add("source_polarity_conflict");
         }
 

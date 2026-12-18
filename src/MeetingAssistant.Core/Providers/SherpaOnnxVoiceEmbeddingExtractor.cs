@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using MeetingAssistant.Core.Config;
+using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
 using SherpaOnnx;
 
 namespace MeetingAssistant.Core.Providers;
@@ -62,5 +64,67 @@ public sealed class SherpaOnnxVoiceEmbeddingExtractor : IVoiceEmbeddingExtractor
                 return null;
             return extractor.Compute(stream);
         }, ct).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// Reads local recorded or imported audio into 16 kHz mono float samples for on-device voice profile slicing.
+/// Never opens capture devices or writes duplicate reference audio files to disk.
+/// </summary>
+public static class AudioSliceReader
+{
+    public const int TargetSampleRate = 16_000;
+
+    public static float[] ReadMono16kFloatSamples(string localAudioPath)
+    {
+        if (string.IsNullOrWhiteSpace(localAudioPath) || !File.Exists(localAudioPath))
+            return Array.Empty<float>();
+
+        var ext = Path.GetExtension(localAudioPath).ToLowerInvariant();
+        if (ext == ".pcm")
+        {
+            var bytes = File.ReadAllBytes(localAudioPath);
+            int count = bytes.Length / 2;
+            var pcmSamples = new float[count];
+            for (int i = 0; i < count; i++)
+                pcmSamples[i] = BitConverter.ToInt16(bytes, i * 2) / 32768f;
+            return pcmSamples;
+        }
+
+        using WaveStream reader = ext == ".wav"
+            ? new WaveFileReader(localAudioPath)
+            : new MediaFoundationReader(localAudioPath);
+
+        ISampleProvider provider = reader.ToSampleProvider();
+        if (provider.WaveFormat.Channels > 1)
+            provider = new StereoToMonoSampleProvider(provider);
+        if (provider.WaveFormat.SampleRate != TargetSampleRate)
+            provider = new WdlResamplingSampleProvider(provider, TargetSampleRate);
+
+        var output = new List<float>(TargetSampleRate * 30);
+        var buf = new float[TargetSampleRate];
+        int read;
+        while ((read = provider.Read(buf, 0, buf.Length)) > 0)
+        {
+            for (int i = 0; i < read; i++)
+                output.Add(buf[i]);
+        }
+        return output.ToArray();
+    }
+
+    public static float[] ExtractSlice(float[] mono16kSamples, long startMs, long endMs)
+    {
+        if (mono16kSamples.Length == 0 || endMs <= startMs)
+            return Array.Empty<float>();
+
+        int startIdx = (int)Math.Clamp(startMs * TargetSampleRate / 1000L, 0, mono16kSamples.Length);
+        int endIdx = (int)Math.Clamp(endMs * TargetSampleRate / 1000L, startIdx, mono16kSamples.Length);
+        int len = endIdx - startIdx;
+        if (len <= 0)
+            return Array.Empty<float>();
+
+        var slice = new float[len];
+        Array.Copy(mono16kSamples, startIdx, slice, 0, len);
+        return slice;
     }
 }

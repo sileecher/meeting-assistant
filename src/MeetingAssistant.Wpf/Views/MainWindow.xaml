@@ -69,11 +69,20 @@
                     <TextBlock Text="{Binding ChannelLabel}" Style="{StaticResource SecondaryText}"/>
                     <TextBox AutomationProperties.AutomationId="DisplayName" Text="{Binding DisplayName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{DynamicResource UiKonusmacAd}"/>
                     <TextBlock Text="{Binding StatsText}" Style="{StaticResource SecondaryText}"/>
+                    <StackPanel Visibility="{Binding HasVoiceSuggestion, Converter={StaticResource Ui}, ConverterParameter=Visible}" Margin="0,6,0,0">
+                        <TextBlock Text="{Binding VoiceSuggestionText}" Foreground="{DynamicResource AccentBlue}" FontWeight="SemiBold"/>
+                        <WrapPanel Margin="0,4,0,0">
+                            <Button AutomationProperties.AutomationId="AcceptVoiceSuggestionCommand" Content="{DynamicResource VoiceProfile.AcceptSuggestion}" Command="{Binding DataContext.AcceptVoiceSuggestionCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                            <Button AutomationProperties.AutomationId="RejectVoiceSuggestionCommand" Content="{DynamicResource VoiceProfile.RejectSuggestion}" Command="{Binding DataContext.RejectVoiceSuggestionCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                            <Button AutomationProperties.AutomationId="MarkSpeakerUnknownCommand" Content="{DynamicResource VoiceProfile.MarkUnknown}" Command="{Binding DataContext.MarkSpeakerUnknownCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                        </WrapPanel>
+                    </StackPanel>
                     <WrapPanel Margin="0,8,0,0">
                         <Button AutomationProperties.AutomationId="PlaySpeakerSampleCommand" Content="{DynamicResource UiOrnegiDinle}" Command="{Binding DataContext.PlaySpeakerSampleCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
                         <Button AutomationProperties.AutomationId="SaveSpeakerNameCommand" Content="{DynamicResource UiAdKaydet}" Command="{Binding DataContext.SaveSpeakerNameCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
                         <Button AutomationProperties.AutomationId="ToggleSpeaker" Content="{DynamicResource UiRaporaDahilEtmeyiDegistir}" Command="{Binding DataContext.ToggleSpeakerInReportCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
                         <Button AutomationProperties.AutomationId="MergeSpeakerCommand" Content="{DynamicResource UiBirlestir}" Command="{Binding DataContext.MergeSpeakerCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                        <Button AutomationProperties.AutomationId="EnrollSpeakerVoiceProfileCommand" Content="{DynamicResource VoiceProfile.EnrollButton}" Visibility="{Binding DataContext.IsVoiceProfilesEnabled, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Ui}, ConverterParameter=Visible}" Command="{Binding DataContext.EnrollSpeakerVoiceProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
                     </WrapPanel>
                 </StackPanel>
             </Border>
@@ -416,6 +425,7 @@
                                 <Button AutomationProperties.AutomationId="TranscribeLocallyCommand" Content="{DynamicResource Local.Transcribe}" Command="{Binding TranscribeLocallyCommand}" IsEnabled="{Binding CanAnalyze}"/>
                                 <Button AutomationProperties.AutomationId="RediarizeSpeakersOnlyCommand" Content="{DynamicResource Local.Rediarize}" Command="{Binding RediarizeSpeakersOnlyCommand}" IsEnabled="{Binding CanAnalyze}"/>
                                 <Button AutomationProperties.AutomationId="ProcessWithSonioxCommand" Content="{DynamicResource Soniox.ProcessButton}" Command="{Binding ProcessWithSonioxCommand}" IsEnabled="{Binding CanAnalyze}"/>
+                                <Button AutomationProperties.AutomationId="RegroupSonioxTokensCommand" Content="{DynamicResource Soniox.RegroupButton}" Command="{Binding RegroupSonioxTokensCommand}" IsEnabled="{Binding CanRegroupSoniox}"/>
                                 <Button AutomationProperties.AutomationId="RunOrRefreshAnalysisCommand" Content="{DynamicResource UiAnalizRapor}" Command="{Binding RunOrRefreshAnalysisCommand}" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding CanAnalyze}"/>
                                 <Button AutomationProperties.AutomationId="ExportMarkdownCommand" Content="{DynamicResource UiMarkdown}" Command="{Binding ExportMarkdownCommand}" IsEnabled="{Binding CanExport}"/>
                                 <Button AutomationProperties.AutomationId="ExportJsonCommand" Content="JSON" Command="{Binding ExportJsonCommand}" IsEnabled="{Binding CanExport}"/>
@@ -425,6 +435,15 @@
                         </StackPanel>
                         <StackPanel Grid.Row="1">
                             <ProgressBar Style="{StaticResource LoadingState}" Visibility="{Binding IsDetailLoading, Converter={StaticResource Ui}, ConverterParameter=Visible}"/>
+                            <Border Style="{StaticResource InformationCard}" Visibility="{Binding HasPendingSonioxJob, Converter={StaticResource Ui}, ConverterParameter=Visible}" Margin="0,4">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding PendingSonioxBannerText}" TextWrapping="Wrap"/>
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <Button AutomationProperties.AutomationId="ResumePendingSonioxJobCommand" Content="{DynamicResource Soniox.ResumePollingButton}" Command="{Binding ResumePendingSonioxJobCommand}" Visibility="{Binding CanResumePendingSonioxJob, Converter={StaticResource Ui}, ConverterParameter=Visible}"/>
+                                        <Button AutomationProperties.AutomationId="CleanupPendingSonioxJobsCommand" Content="{DynamicResource Soniox.CleanupRemoteButton}" Command="{Binding CleanupPendingSonioxJobsCommand}" Visibility="{Binding CanCleanupPendingSonioxJob, Converter={StaticResource Ui}, ConverterParameter=Visible}"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
                             <Border Style="{StaticResource InformationCard}" Visibility="{Binding IsProcessing, Converter={StaticResource Ui}, ConverterParameter=Visible}">
                                 <StackPanel>
                                     <TextBlock Text="{Binding SelectedStatusText}" Style="{StaticResource CardHeading}"/>
@@ -455,14 +474,29 @@
                                             <CheckBox AutomationProperties.AutomationId="ShowReviewNeededOnly" Content="{DynamicResource Transcript.OnlyReviewNeeded}" IsChecked="{Binding ShowReviewNeededOnly}"/>
                                             <Button AutomationProperties.AutomationId="UndoLastEditCommand" Content="{DynamicResource Transcript.UndoEdit}" Command="{Binding UndoLastEditCommand}" IsEnabled="{Binding HasUndoableEdit}"/>
                                         </WrapPanel>
-                                        <TextBlock Text="{DynamicResource Local.SpeakerName}" Margin="0,4,0,0"/>
-                                        <Grid>
+                                        <WrapPanel Visibility="{Binding HasMultipleTranscriptVersions, Converter={StaticResource Ui}, ConverterParameter=Visible}" Margin="0,4">
+                                            <TextBlock Text="{DynamicResource Transcript.VersionHistoryLabel}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <ComboBox AutomationProperties.AutomationId="SelectedTranscriptVersion" ItemsSource="{Binding TranscriptVersions}" SelectedItem="{Binding SelectedTranscriptVersion}" DisplayMemberPath="Label" MinWidth="180" Margin="0,0,8,0"/>
+                                            <Button AutomationProperties.AutomationId="RestoreSelectedTranscriptVersionCommand" Content="{DynamicResource Transcript.RestoreVersionButton}" Command="{Binding RestoreSelectedTranscriptVersionCommand}"/>
+                                        </WrapPanel>
+                                        <Grid Margin="0,4,0,0">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="220"/>
+                                                <ColumnDefinition Width="220"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox AutomationProperties.AutomationId="ManualSpeakerName" Text="{Binding ManualSpeakerName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{DynamicResource Local.SpeakerName}" Margin="0,0,8,8"/>
-                                            <ComboBox AutomationProperties.AutomationId="SelectedManualSpeaker" Grid.Column="1" ItemsSource="{Binding TranscriptSpeakers}" SelectedItem="{Binding SelectedManualSpeaker}" DisplayMemberPath="DisplayName" AutomationProperties.Name="{DynamicResource Local.AssignSpeaker}" Margin="0,0,0,8"/>
+                                            <StackPanel Margin="0,0,8,8">
+                                                <TextBlock Text="{DynamicResource Local.SpeakerName}"/>
+                                                <TextBox AutomationProperties.AutomationId="ManualSpeakerName" Text="{Binding ManualSpeakerName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{DynamicResource Local.SpeakerName}"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Margin="0,0,8,8">
+                                                <TextBlock Text="{DynamicResource Local.AssignSpeaker}"/>
+                                                <ComboBox AutomationProperties.AutomationId="SelectedManualSpeaker" ItemsSource="{Binding TranscriptSpeakers}" SelectedItem="{Binding SelectedManualSpeaker}" DisplayMemberPath="DisplayName" AutomationProperties.Name="{DynamicResource Local.AssignSpeaker}"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Margin="0,0,0,8">
+                                                <TextBlock Text="{DynamicResource Transcript.SplitHintLabel}" TextTrimming="CharacterEllipsis"/>
+                                                <TextBox AutomationProperties.AutomationId="SplitTargetWordText" Text="{Binding SplitTargetWordText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{DynamicResource Transcript.SplitHintLabel}"/>
+                                            </StackPanel>
                                         </Grid>
                                     </StackPanel>
                                     <Grid Grid.Row="1">
@@ -480,6 +514,30 @@
                                         <Expander AutomationProperties.AutomationId="UiRaporDsKonusmaclar" Header="{DynamicResource UiRaporDsKonusmaclar}">
                                             <ItemsControl ItemsSource="{Binding FilteredSpeakers}" ItemTemplate="{StaticResource SpeakerRow}"/>
                                         </Expander>
+                                        <Expander AutomationProperties.AutomationId="SavedVoiceProfilesExpander" Header="{DynamicResource VoiceProfile.SavedProfilesHeader}" Visibility="{Binding IsVoiceProfilesEnabled, Converter={StaticResource Ui}, ConverterParameter=Visible}" Margin="0,12,0,0">
+                                            <StackPanel Margin="0,8,0,0">
+                                                <TextBlock Text="{DynamicResource VoiceProfile.PrivacyNote}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                                <TextBlock Text="{DynamicResource VoiceProfile.EmptyList}" Style="{StaticResource SecondaryText}" Visibility="{Binding SavedVoiceProfiles.Count, Converter={StaticResource Ui}, ConverterParameter=Empty}"/>
+                                                <ItemsControl ItemsSource="{Binding SavedVoiceProfiles}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border Style="{StaticResource InformationCard}">
+                                                                <DockPanel>
+                                                                    <WrapPanel DockPanel.Dock="Right">
+                                                                        <Button AutomationProperties.AutomationId="ToggleVoiceProfileEnabledCommand" Content="{DynamicResource VoiceProfile.ToggleEnable}" Command="{Binding DataContext.ToggleVoiceProfileEnabledCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                                                                        <Button AutomationProperties.AutomationId="DeleteVoiceProfileCommand" Content="{DynamicResource VoiceProfile.DeleteButton}" Command="{Binding DataContext.DeleteVoiceProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+                                                                    </WrapPanel>
+                                                                    <StackPanel>
+                                                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
+                                                                        <TextBlock Text="{Binding StatusText}" Style="{StaticResource SecondaryText}"/>
+                                                                    </StackPanel>
+                                                                </DockPanel>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Expander>
                                         <TextBlock Text="{DynamicResource UiHenuzKonusmacBulunamad}" Style="{StaticResource EmptyState}" Visibility="{Binding ActiveSpeakers.Count, Converter={StaticResource Ui}, ConverterParameter=Empty}"/>
                                     </StackPanel>
                                 </ScrollViewer>
@@ -487,6 +545,20 @@
                             <TabItem AutomationProperties.AutomationId="UiAiRaporu" Header="{DynamicResource UiAiRaporu}">
                                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                                     <StackPanel>
+                                        <Border Style="{StaticResource InformationCard}" Visibility="{Binding IsReportPreviewVisible, Converter={StaticResource Ui}, ConverterParameter=Visible}" Margin="0,0,0,12">
+                                            <StackPanel>
+                                                <TextBlock Text="{DynamicResource Report.PreviewTitle}" Style="{StaticResource CardHeading}"/>
+                                                <TextBlock Text="{Binding ReportPreviewRecipientText}" Style="{StaticResource SecondaryText}" Margin="0,4,0,2"/>
+                                                <TextBlock Text="{Binding ReportPreviewBudgetText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                                <TextBlock Text="{DynamicResource Report.MaskingLabel}"/>
+                                                <TextBox AutomationProperties.AutomationId="PersonalMaskTermsText" Text="{Binding PersonalMaskTermsText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{DynamicResource Report.MaskingLabel}" Margin="0,4,0,8"/>
+                                                <TextBox AutomationProperties.AutomationId="ReportPreviewLinesText" Text="{Binding ReportPreviewLinesText, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxHeight="200" Margin="0,0,0,8"/>
+                                                <WrapPanel>
+                                                    <Button AutomationProperties.AutomationId="ConfirmAndSendReportCommand" Content="{DynamicResource Report.ConfirmSendButton}" Command="{Binding ConfirmAndSendReportCommand}" Style="{StaticResource PrimaryButton}"/>
+                                                    <Button AutomationProperties.AutomationId="CancelReportPreviewCommand" Content="{DynamicResource Report.ClosePreviewButton}" Command="{Binding CancelReportPreviewCommand}"/>
+                                                </WrapPanel>
+                                            </StackPanel>
+                                        </Border>
                                         <WrapPanel>
                                             <TextBlock Text="{DynamicResource UiAiTarafndanOlusturulanTaslakSonuclarKaynaklarylaDogrulayn}" Foreground="{DynamicResource AccentAmber}" VerticalAlignment="Center"/>
                                             <ComboBox AutomationProperties.AutomationId="ReportLanguage" SelectedIndex="{Binding ReportLanguageIndex}" Width="140" Margin="16,4" AutomationProperties.Name="{DynamicResource UiRaporDili}">
@@ -494,6 +566,7 @@
                                                 <ComboBoxItem Content="{DynamicResource UiEnglish}"/>
                                             </ComboBox>
                                         </WrapPanel>
+                                        <TextBlock Text="{DynamicResource Report.WithheldAfterRedaction}" Foreground="{DynamicResource AccentAmber}" TextWrapping="Wrap" Margin="0,8" Visibility="{Binding IsReportWithheldDueToRedaction, Converter={StaticResource Ui}, ConverterParameter=Visible}"/>
                                         <TextBlock Text="{DynamicResource UiRaporOncekiTranskriptVeyaKonusmacBilgilerineAitGuncelAnalizOlust}" Foreground="{DynamicResource AccentAmber}" Margin="0,8" Visibility="{Binding IsReportStale, Converter={StaticResource Ui}, ConverterParameter=Visible}"/>
                                         <TextBlock Text="{DynamicResource UiHenuzRaporYokTranskriptHazrOldugundaAnalizRaporDugmesiniKullann}" Style="{StaticResource EmptyState}" Visibility="{Binding HasReport, Converter={StaticResource Ui}, ConverterParameter=Hidden}"/>
                                         <Expander AutomationProperties.AutomationId="UiCompareLanguages" Header="{DynamicResource UiCompareLanguages}" Margin="0,12" Visibility="{Binding HasReport, Converter={StaticResource Ui}, ConverterParameter=Visible}">

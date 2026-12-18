@@ -53,6 +53,12 @@ public partial class SpeakerItemViewModel : ObservableObject
     public long SampleEndMs { get; }
     public bool IsFiltered { get; }
     public AudioChannelKind SourceChannel { get; }
+    public string? VoiceProfileId { get; }
+    public string? SuggestedProfileName { get; }
+    public bool HasVoiceSuggestion => !string.IsNullOrWhiteSpace(SuggestedProfileName) && !string.IsNullOrWhiteSpace(VoiceProfileId);
+    public string VoiceSuggestionText => HasVoiceSuggestion
+        ? AppText.Format("VoiceProfile.PossibleMatch", SuggestedProfileName!)
+        : string.Empty;
 
     [ObservableProperty] private string _displayName;
 
@@ -67,13 +73,28 @@ public partial class SpeakerItemViewModel : ObservableObject
         SampleStartMs = record.SampleStartMs;
         SampleEndMs = record.SampleEndMs;
         IsFiltered = record.IsFiltered;
+        VoiceProfileId = record.VoiceProfileId;
+        SuggestedProfileName = record.SuggestedProfileName;
         _displayName = record.DisplayName;
     }
     public void RefreshLanguage()
     {
         OnPropertyChanged(nameof(ChannelLabel));
         OnPropertyChanged(nameof(StatsText));
+        OnPropertyChanged(nameof(VoiceSuggestionText));
     }
+}
+
+public sealed record VoiceProfileItemViewModel(string ProfileId, string DisplayName, bool IsEnabled, int SampleCount)
+{
+    public string StatusText => IsEnabled
+        ? AppText.Format("VoiceProfile.StatusEnabled", SampleCount)
+        : AppText.Format("VoiceProfile.StatusDisabled", SampleCount);
+}
+
+public sealed record TranscriptVersionItemViewModel(string RunId, int VersionNumber, string Provider, bool IsActive)
+{
+    public string Label => $"v{VersionNumber} · {Provider}{(IsActive ? " ★" : "")}";
 }
 
 public partial class MainViewModel : ObservableObject
@@ -85,6 +106,7 @@ public partial class MainViewModel : ObservableObject
     private readonly ISecretStore _secretStore;
     private readonly ISonioxSecretStore _sonioxSecretStore;
     private readonly SonioxAsyncCoordinator? _sonioxCoordinator;
+    private readonly LocalVoiceProfileService? _voiceProfileService;
     private readonly LocalModelManager _models;
     private readonly AppProcessEnumerator _processEnumerator;
     private readonly AudioDeviceWatcher _deviceWatcher;
@@ -117,6 +139,8 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<SpeakerItemViewModel> FilteredSpeakers { get; } = new();
     public ObservableCollection<CaptionDisplayItem> ReportEvidence { get; } = new();
     public ObservableCollection<string> DiagnosticsLog { get; } = new();
+    public ObservableCollection<VoiceProfileItemViewModel> SavedVoiceProfiles { get; } = new();
+    public ObservableCollection<TranscriptVersionItemViewModel> TranscriptVersions { get; } = new();
 
     public IReadOnlyList<CaptureMode> AvailableCaptureModes { get; } = new[]
     {
@@ -167,8 +191,32 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _draftTranslatedText = string.Empty;
 
     [ObservableProperty] private bool _isReportStale;
+    [ObservableProperty] private bool _isReportWithheldDueToRedaction;
     [ObservableProperty] private string _reportTurkishText = AppText.Get("Message079");
     [ObservableProperty] private string _reportEnglishText = AppText.Get("Message080");
+
+    // Report submission preview & optional personal data masking
+    [ObservableProperty] private bool _isReportPreviewVisible;
+    [ObservableProperty] private string _personalMaskTermsText = string.Empty;
+    [ObservableProperty] private string _reportPreviewRecipientText = string.Empty;
+    [ObservableProperty] private string _reportPreviewBudgetText = string.Empty;
+    [ObservableProperty] private string _reportPreviewLinesText = string.Empty;
+    private string? _approvedPreviewViewHash;
+
+    // Selectable split point, version rollback, Soniox regroup & offline remote recovery state
+    [ObservableProperty] private string _splitTargetWordText = string.Empty;
+    [ObservableProperty] private TranscriptVersionItemViewModel? _selectedTranscriptVersion;
+    [ObservableProperty] private bool _hasMultipleTranscriptVersions;
+    [ObservableProperty] private bool _hasStoredSonioxTokens;
+    [ObservableProperty] private bool _hasPendingSonioxJob;
+    [ObservableProperty] private bool _canResumePendingSonioxJob;
+    [ObservableProperty] private bool _canCleanupPendingSonioxJob;
+    [ObservableProperty] private string _pendingSonioxBannerText = string.Empty;
+    private RemoteJobRecord? _pendingSonioxJob;
+
+    public bool IsVoiceProfilesEnabled => _settings.EnableLocalVoiceProfiles;
+    public bool HasSavedVoiceProfiles => SavedVoiceProfiles.Count > 0;
+    public bool CanRegroupSoniox => CanAnalyze && HasStoredSonioxTokens;
 
     public MainViewModel(
         AppSettings settings,
@@ -184,12 +232,14 @@ public partial class MainViewModel : ObservableObject
         ReportValidator validator,
         ReportExporter exporter,
         ISonioxSecretStore? sonioxSecretStore = null,
-        SonioxAsyncCoordinator? sonioxCoordinator = null)
+        SonioxAsyncCoordinator? sonioxCoordinator = null,
+        LocalVoiceProfileService? voiceProfileService = null)
     {
         _settings = settings;
         _secretStore = secretStore;
         _sonioxSecretStore = sonioxSecretStore ?? new DpapiSonioxSecretStore(settings);
         _sonioxCoordinator = sonioxCoordinator;
+        _voiceProfileService = voiceProfileService;
         _models = models;
         _processEnumerator = processEnumerator;
         _deviceWatcher = deviceWatcher;
@@ -285,6 +335,7 @@ public partial class MainViewModel : ObservableObject
     public async Task InitializeAsync()
     {
         RefreshApplications();
+        await RefreshVoiceProfilesAsync();
         await RefreshMeetingsAsync();
         if (Meetings.Count > 0 && SelectedMeeting is null)
             SelectedMeeting = Meetings[0];
@@ -302,7 +353,7 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void OpenSettings()
+    private async Task OpenSettingsAsync()
     {
         var dlg = new SettingsWindow(_settings, _secretStore, _deviceWatcher, _models, _repository, _sonioxSecretStore)
         {
@@ -313,6 +364,8 @@ public partial class MainViewModel : ObservableObject
         {
             RefreshApiKeysBadge();
             OnPropertyChanged(nameof(ProviderSummary));
+            OnPropertyChanged(nameof(IsVoiceProfilesEnabled));
+            await RefreshVoiceProfilesAsync();
             AddLog(AppText.Get("Message088"));
             StatusText = AppText.Get("Message089");
         }
@@ -680,7 +733,9 @@ public partial class MainViewModel : ObservableObject
             hints,
             glossary.Terms);
 
+        var channelNames = string.Join(", ", summary.Channels.Select(AppText.Channel));
         var promptText = $"{summary.IrreversibleAudioNotice}\n\n"
+            + $"• {AppText.Format("Soniox.ConsentMeetingAndChannels", meeting.Title, channelNames)}\n"
             + $"• {summary.RecipientEndpoint} ({summary.Model})\n"
             + $"• {summary.ScopeSummary}\n"
             + $"• {AppText.Get("Local.Language")}: {(summary.LanguageHints.Count == 0 ? AppText.Get("Local.Auto") : string.Join(", ", summary.LanguageHints))}\n"
@@ -713,6 +768,93 @@ public partial class MainViewModel : ObservableObject
         if (SelectedMeeting is not null) _jobOrchestrator.CancelMeeting(SelectedMeeting.Id);
     }
 
+    partial void OnPersonalMaskTermsTextChanged(string value)
+    {
+        if (IsReportPreviewVisible && SelectedMeeting is not null)
+            TryBuildReportPreview(SelectedMeeting, _loadedSpeakerRecords, _loadedSegments);
+    }
+
+    public static IReadOnlyDictionary<string, string>? ParsePersonalMaskingMap(string? rawTerms)
+    {
+        if (string.IsNullOrWhiteSpace(rawTerms))
+            return null;
+        var entries = rawTerms
+            .Split(new[] { ',', ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(t => t.Trim())
+            .Where(t => t.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (entries.Length == 0)
+            return null;
+
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (int i = 0; i < entries.Length; i++)
+        {
+            var entry = entries[i];
+            int eq = entry.IndexOf('=');
+            if (eq > 0 && eq + 1 < entry.Length)
+                map[entry[..eq].Trim()] = entry[(eq + 1)..].Trim();
+            else
+                map[entry] = $"[REDACTED_NAME_{i + 1}]";
+        }
+        return map;
+    }
+
+    private bool TryBuildReportPreview(
+        MeetingRecord meeting,
+        IReadOnlyList<SpeakerRecord> speakers,
+        IReadOnlyList<TranscriptSegment> segments)
+    {
+        var maskMap = ParsePersonalMaskingMap(PersonalMaskTermsText);
+        var req = ReportGenerationRequest.FromTranscript(
+            meeting, speakers, segments,
+            personalMaskingMap: maskMap,
+            useShortSpeakerIds: maskMap is { Count: > 0 });
+        if (req.ActiveSegments.Count == 0)
+        {
+            WarningBanner = AppText.Get("Message049");
+            IsReportPreviewVisible = false;
+            _approvedPreviewViewHash = null;
+            return false;
+        }
+
+        var prepared = Core.Analysis.TranscriptPreparation.Prepare(req);
+        var opts = _settings.CreateAnalysisProviderOptions();
+        var budget = Core.Analysis.TokenBudget.Evaluate(
+            OpenAiGpt54MiniProvider.BuildSystemPrompt(),
+            prepared.Json,
+            OpenAiGpt54MiniProvider.BuildStrictReportJsonSchema().ToJsonString(),
+            opts.Budget);
+        var cost = opts.Pricing is null
+            ? null
+            : Core.Analysis.AnalysisCost.Estimate(budget.Input.Tokens, budget.ReservedOutput, opts.Pricing);
+        var costText = cost is null ? "—" : $"{cost.Amount:F4} {cost.Currency}";
+
+        int excludedCount = Math.Max(0, segments.Count - req.ActiveSegments.Count);
+        int maskCount = maskMap?.Count ?? 0;
+
+        ReportPreviewRecipientText = AppText.Format("Report.PreviewRecipient",
+            _settings.OpenAiApiBaseUrl.TrimEnd('/'), _settings.OpenAiReportModel);
+        ReportPreviewBudgetText = AppText.Format("Report.PreviewBudget",
+            req.ActiveSegments.Count, excludedCount, req.ActiveSpeakers.Count, maskCount, budget.Input.Tokens, costText);
+
+        var spkNames = req.ActiveSpeakers.ToDictionary(s => s.Id,
+            s => maskCount > 0 ? Core.Analysis.TranscriptPreparation.ApplyPersonalMasking(s.DisplayName, maskMap) : s.DisplayName);
+        var previewLines = req.ActiveSegments
+            .OrderBy(s => s.StartMs).ThenBy(s => s.SeqNo).ThenBy(s => s.Id)
+            .Select(s =>
+            {
+                var lineText = prepared.EffectiveTextBySegmentId is not null && prepared.EffectiveTextBySegmentId.TryGetValue(s.Id, out var masked)
+                    ? masked
+                    : s.EffectiveText;
+                var spkLabel = spkNames.GetValueOrDefault(s.SpeakerId, s.SpeakerId);
+                return $"[{ReportExporter.FormatTimestamp(s.StartMs)}] {spkLabel}: {lineText}";
+            });
+        ReportPreviewLinesText = string.Join(Environment.NewLine, previewLines);
+        _approvedPreviewViewHash = prepared.ViewHash;
+        return true;
+    }
+
     [RelayCommand]
     private async Task RunOrRefreshAnalysisAsync()
     {
@@ -736,10 +878,82 @@ public partial class MainViewModel : ObservableObject
                 return;
             }
 
+            var (speakers, segments) = await _repository.GetTranscriptAsync(meeting.Id);
+            if (!TryBuildReportPreview(meeting, speakers, segments))
+                return;
+
+            IsReportPreviewVisible = true;
+            DetailTabIndex = 2;
+        }
+        catch (Exception ex)
+        {
+            WarningBanner = AppText.Format("Message124", (ex.Message));
+            AddLog(AppText.Format("Message125", (ex.Message)));
+        }
+    }
+
+    [RelayCommand]
+    private void CancelReportPreview()
+    {
+        IsReportPreviewVisible = false;
+        _approvedPreviewViewHash = null;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmAndSendReportAsync()
+    {
+        if (!CanAnalyze || SelectedMeeting is null || IsRecording || !IsReportPreviewVisible)
+            return;
+
+        try
+        {
+            var meeting = await _repository.GetMeetingAsync(SelectedMeeting.Id);
+            if (meeting is null || meeting.Status == MeetingStatus.Live)
+                return;
+            var secrets = _secretStore.Load();
+            if (string.IsNullOrWhiteSpace(secrets.OpenAiApiKey))
+            {
+                WarningBanner = AppText.Get("Message121");
+                return;
+            }
+
+            var (speakers, segments) = await _repository.GetTranscriptAsync(meeting.Id);
+            var maskMap = ParsePersonalMaskingMap(PersonalMaskTermsText);
+            var req = ReportGenerationRequest.FromTranscript(
+                meeting, speakers, segments,
+                personalMaskingMap: maskMap,
+                useShortSpeakerIds: maskMap is { Count: > 0 });
+            if (req.ActiveSegments.Count == 0)
+            {
+                WarningBanner = AppText.Get("Message049");
+                return;
+            }
+            var currentPrepared = Core.Analysis.TranscriptPreparation.Prepare(req);
+            if (!string.Equals(currentPrepared.ViewHash, _approvedPreviewViewHash, StringComparison.Ordinal))
+            {
+                // Content or masking changed after preview opened: show refreshed preview before allowing submission!
+                TryBuildReportPreview(meeting, speakers, segments);
+                WarningBanner = AppText.Get("Report.PreviewChangedError");
+                return;
+            }
+
+            IsReportPreviewVisible = false;
             _pendingAnalysis.Add(meeting.Id);
             NotifyDetail();
-            StatusText = _jobOrchestrator.EnqueueMeeting(meeting.Id, requestReport: true)
-                ? AppText.Get("Message122") : AppText.Get("Message123");
+            bool queued = _jobOrchestrator.EnqueueOperation(new JobRequest(
+                MeetingId: meeting.Id,
+                OperationKind: JobOperationKind.GenerateReport,
+                RunId: Guid.NewGuid().ToString("N"),
+                RequestReport: true,
+                TriggerAction: "user_confirmed_report_preview",
+                PersonalMaskingMap: maskMap,
+                ExpectedPreparedViewHash: currentPrepared.ViewHash));
+            StatusText = queued ? AppText.Get("Message122") : AppText.Get("Message123");
+            if (!queued)
+            {
+                _pendingAnalysis.Remove(meeting.Id);
+                NotifyDetail();
+            }
         }
         catch (Exception ex)
         {
@@ -748,6 +962,230 @@ public partial class MainViewModel : ObservableObject
             WarningBanner = AppText.Format("Message124", (ex.Message));
             AddLog(AppText.Format("Message125", (ex.Message)));
         }
+    }
+
+    [RelayCommand]
+    private async Task ResumePendingSonioxJobAsync()
+    {
+        if (!CanAnalyze || SelectedMeeting is null || _pendingSonioxJob is null || _sonioxCoordinator is null)
+            return;
+        if (SonioxAsyncClient.IsOfflineBlocked())
+        {
+            WarningBanner = AppText.Get("Soniox.OfflineBlocked");
+            return;
+        }
+        if (!_sonioxSecretStore.HasSonioxAsyncApiKey())
+        {
+            WarningBanner = AppText.Get("Soniox.MissingKey");
+            return;
+        }
+
+        var meeting = await _repository.GetMeetingAsync(SelectedMeeting.Id);
+        if (meeting is null) return;
+        var tracks = JsonSerializer.Deserialize<List<RecordedTrackMetadata>>(meeting.AudioTracksJson) ?? new();
+        var inputs = JobOrchestrator.BuildSonioxAudioInputs(tracks, meeting.DurationMs);
+        if (inputs.Count == 0)
+        {
+            WarningBanner = AppText.Get("Message042");
+            return;
+        }
+
+        var glossary = JsonSerializer.Deserialize<StructuredGlossary>(meeting.GlossaryJson) ?? new StructuredGlossary();
+        var hints = JsonSerializer.Deserialize<List<string>>(_pendingSonioxJob.LanguageHintsJson)
+            ?? SonioxConsentBuilder.ResolveLanguageHints(meeting.PreferredLanguage).ToList();
+        var summary = SonioxConsentBuilder.BuildSummary(
+            meeting.Id, _settings.SonioxAsyncApiBaseUrl, _pendingSonioxJob.ModelVersion, inputs, hints, glossary.Terms);
+
+        bool allowDuplicateRetry = false;
+        if (_pendingSonioxJob.State is RemoteJobState.AmbiguousUpload or RemoteJobState.AmbiguousCreate
+            or RemoteJobState.UploadPending or RemoteJobState.CreatePending)
+        {
+            if (!ConfirmationDialog.Confirm(AppText.Get("Soniox.AmbiguousRequiresDecision"), AppText.Get("Soniox.ConsentTitle")))
+                return;
+            allowDuplicateRetry = true;
+        }
+
+        var approval = new SonioxConsentApproval(
+            MeetingId: meeting.Id,
+            ConsentFingerprint: summary.ConsentFingerprint,
+            ApprovedAtUtc: DateTimeOffset.UtcNow,
+            Model: _pendingSonioxJob.ModelVersion,
+            LanguageHints: hints,
+            ContextTerms: glossary.Terms,
+            AllowDuplicateChargeRetry: allowDuplicateRetry);
+
+        _jobOrchestrator.EnqueueOperation(new JobRequest(
+            MeetingId: meeting.Id,
+            OperationKind: JobOperationKind.ResumeJob,
+            RunId: _pendingSonioxJob.RunId,
+            RequestReport: false,
+            TriggerAction: "user_resume_soniox",
+            SonioxOptions: new SonioxAsyncRunOptions(approval, RunId: _pendingSonioxJob.RunId),
+            ResumeRemoteJobId: _pendingSonioxJob.Id));
+    }
+
+    [RelayCommand]
+    private async Task CleanupPendingSonioxJobsAsync()
+    {
+        if (SelectedMeeting is null || _sonioxCoordinator is null)
+            return;
+        if (SonioxAsyncClient.IsOfflineBlocked())
+        {
+            WarningBanner = AppText.Get("Soniox.OfflineBlocked");
+            return;
+        }
+
+        var jobs = await _repository.GetRemoteJobsForMeetingAsync(SelectedMeeting.Id);
+        SonioxCleanupOutcome? latest = null;
+        foreach (var j in jobs.Where(j => !j.TranscriptionDeleted || !j.FileDeleted))
+            latest = await _sonioxCoordinator.CleanupRemoteJobAsync(j.Id);
+
+        if (latest is not null)
+        {
+            StatusText = AppText.Format("Soniox.CleanupResultStatus",
+                latest.CleanupState, latest.TranscriptionDeleted, latest.FileDeleted);
+        }
+        await LoadMeetingDetailAsync(SelectedMeeting);
+    }
+
+    [RelayCommand]
+    private async Task RestoreSelectedTranscriptVersionAsync()
+    {
+        var meeting = SelectedMeeting;
+        var target = SelectedTranscriptVersion;
+        if (meeting is null || target is null || !HasLoadedMeeting() || target.IsActive)
+            return;
+
+        if (await _repository.RollbackToTranscriptRunAsync(meeting.Id, target.RunId))
+        {
+            var refreshed = await _repository.GetMeetingAsync(meeting.Id) ?? meeting;
+            StatusText = AppText.Format("Transcript.VersionRestored", target.Label);
+            await LoadMeetingDetailAsync(refreshed);
+        }
+    }
+
+    private async Task RefreshVoiceProfilesAsync()
+    {
+        SavedVoiceProfiles.Clear();
+        if (_voiceProfileService is not null)
+        {
+            var profiles = await _voiceProfileService.ListProfilesAsync();
+            foreach (var p in profiles)
+                SavedVoiceProfiles.Add(new VoiceProfileItemViewModel(p.Id, p.DisplayName, p.IsEnabled, p.SampleCount));
+        }
+        OnPropertyChanged(nameof(HasSavedVoiceProfiles));
+        OnPropertyChanged(nameof(IsVoiceProfilesEnabled));
+    }
+
+    [RelayCommand]
+    private async Task EnrollSpeakerVoiceProfileAsync(SpeakerItemViewModel? speaker)
+    {
+        var meeting = SelectedMeeting;
+        if (speaker is null || meeting is null || !HasLoadedMeeting() || _voiceProfileService is null)
+            return;
+        if (!_settings.EnableLocalVoiceProfiles)
+        {
+            WarningBanner = AppText.Get("VoiceProfile.Disabled");
+            return;
+        }
+        if (!_voiceProfileService.IsSupported)
+        {
+            WarningBanner = AppText.Get("VoiceProfile.ModelNotReady");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(speaker.DisplayName))
+        {
+            WarningBanner = AppText.Get("Local.SpeakerName");
+            return;
+        }
+        if (!ConfirmationDialog.Confirm(
+            AppText.Format("VoiceProfile.EnrollConsentPrompt", speaker.DisplayName.Trim()),
+            AppText.Get("VoiceProfile.SectionHeading")))
+        {
+            return;
+        }
+
+        try
+        {
+            var tracks = JsonSerializer.Deserialize<List<RecordedTrackMetadata>>(meeting.AudioTracksJson) ?? new();
+            var track = tracks.FirstOrDefault(t => t.Channel == speaker.SourceChannel) ?? tracks.FirstOrDefault();
+            var audioPath = track is null ? ResolvePlayableAudioPath(meeting, speaker.SourceChannel)
+                : (File.Exists(track.PcmPath) ? track.PcmPath : track.EncodedM4aPath);
+            if (string.IsNullOrWhiteSpace(audioPath) || !File.Exists(audioPath))
+            {
+                WarningBanner = AppText.Get("Message042");
+                return;
+            }
+
+            var samples = await Task.Run(() => AudioSliceReader.ReadMono16kFloatSamples(audioPath));
+            var speakerSegments = _loadedSegments
+                .Where(s => s.SpeakerId == speaker.SpeakerId && !s.IsFiller && !s.IsRedacted)
+                .OrderByDescending(s => s.EndMs - s.StartMs)
+                .Take(5)
+                .Select(s => new VoiceSampleSlice(s, AudioSliceReader.ExtractSlice(samples, s.StartMs, s.EndMs)))
+                .ToList();
+
+            var profile = await _voiceProfileService.EnrollProfileAsync(
+                speaker.DisplayName.Trim(), participantConsent: true, speakerSegments);
+            await RefreshVoiceProfilesAsync();
+            StatusText = AppText.Format("VoiceProfile.EnrolledSuccess", profile.DisplayName, profile.SampleCount);
+        }
+        catch (Exception ex)
+        {
+            WarningBanner = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private async Task AcceptVoiceSuggestionAsync(SpeakerItemViewModel? speaker)
+    {
+        var meeting = SelectedMeeting;
+        if (speaker is null || meeting is null || !HasLoadedMeeting() || !speaker.HasVoiceSuggestion)
+            return;
+        await _repository.AcceptSpeakerProfileSuggestionAsync(
+            meeting.Id, speaker.SpeakerId, speaker.VoiceProfileId!, speaker.SuggestedProfileName!);
+        await LoadMeetingDetailAsync(meeting);
+    }
+
+    [RelayCommand]
+    private async Task RejectVoiceSuggestionAsync(SpeakerItemViewModel? speaker)
+    {
+        var meeting = SelectedMeeting;
+        if (speaker is null || meeting is null || !HasLoadedMeeting())
+            return;
+        await _repository.RejectSpeakerProfileSuggestionAsync(meeting.Id, speaker.SpeakerId);
+        await LoadMeetingDetailAsync(meeting);
+    }
+
+    [RelayCommand]
+    private async Task MarkSpeakerUnknownAsync(SpeakerItemViewModel? speaker)
+    {
+        var meeting = SelectedMeeting;
+        if (speaker is null || meeting is null || !HasLoadedMeeting())
+            return;
+        await _repository.RejectSpeakerProfileSuggestionAsync(meeting.Id, speaker.SpeakerId);
+        await _repository.RenameSpeakerAsync(speaker.SpeakerId, AppText.Get("Review.UnknownSpeaker"));
+        await LoadMeetingDetailAsync(meeting);
+    }
+
+    [RelayCommand]
+    private async Task ToggleVoiceProfileEnabledAsync(VoiceProfileItemViewModel? item)
+    {
+        if (item is null || _voiceProfileService is null)
+            return;
+        await _voiceProfileService.SetProfileEnabledAsync(item.ProfileId, !item.IsEnabled);
+        await RefreshVoiceProfilesAsync();
+    }
+
+    [RelayCommand]
+    private async Task DeleteVoiceProfileAsync(VoiceProfileItemViewModel? item)
+    {
+        if (item is null || _voiceProfileService is null)
+            return;
+        await _voiceProfileService.DeleteProfileAsync(item.ProfileId);
+        await RefreshVoiceProfilesAsync();
+        if (SelectedMeeting is not null && HasLoadedMeeting())
+            await LoadMeetingDetailAsync(SelectedMeeting);
     }
 
     [RelayCommand]
@@ -851,6 +1289,58 @@ public partial class MainViewModel : ObservableObject
             await LoadMeetingDetailAsync(meeting);
     }
 
+    public static (int SplitTextIndex, long? SplitTimeMs) ResolveSplitPosition(
+        string text, long startMs, long endMs, string? targetWordOrPhrase, double playbackPositionMs)
+    {
+        if (!string.IsNullOrWhiteSpace(targetWordOrPhrase))
+        {
+            var needle = targetWordOrPhrase.Trim();
+            int found = text.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+            if (found > 0)
+            {
+                int spaceBefore = text.LastIndexOf(' ', found);
+                int idx = spaceBefore > 0 ? spaceBefore : found;
+                return (idx, null);
+            }
+            if (found == 0 && needle.Length < text.Length)
+            {
+                int spaceAfter = text.IndexOf(' ', needle.Length);
+                if (spaceAfter > 0)
+                    return (spaceAfter, null);
+            }
+        }
+
+        long durMs = endMs - startMs;
+        if (durMs > 400 && playbackPositionMs > startMs + 150 && playbackPositionMs < endMs - 150)
+        {
+            double ratio = (playbackPositionMs - startMs) / (double)durMs;
+            int targetChar = Math.Clamp((int)Math.Round(text.Length * ratio), 1, text.Length - 1);
+            int right = text.IndexOf(' ', targetChar);
+            int left = text.LastIndexOf(' ', targetChar);
+            int snapped = right > 0 && (left <= 0 || (right - targetChar) <= (targetChar - left))
+                ? right
+                : left > 0 ? left : targetChar;
+            return (snapped, (long)Math.Round(playbackPositionMs));
+        }
+
+        int mid = text.Length / 2;
+        for (int radius = 0; radius < text.Length / 3; radius++)
+        {
+            foreach (int pos in new[] { mid + radius, mid - radius })
+            {
+                if (pos > 1 && pos < text.Length - 2 && text[pos - 1] is '.' or '?' or '!' && text[pos] == ' ')
+                    return (pos, null);
+            }
+        }
+
+        int spaceRight = text.IndexOf(' ', mid);
+        int spaceLeft = text.LastIndexOf(' ', mid);
+        int splitIdx = spaceRight > 0 && (spaceLeft < 0 || (spaceRight - mid) <= (mid - spaceLeft))
+            ? spaceRight
+            : spaceLeft > 0 ? spaceLeft : mid;
+        return (splitIdx, null);
+    }
+
     [RelayCommand]
     private async Task SplitSegmentAsync(CaptionDisplayItem? segment)
     {
@@ -859,19 +1349,15 @@ public partial class MainViewModel : ObservableObject
             return;
 
         var text = segment.OriginalText;
-        if (string.IsNullOrWhiteSpace(text) || text.Length < 4)
+        if (string.IsNullOrWhiteSpace(text) || text.Length < 4 || segment.IsRedacted)
             return;
 
-        int mid = text.Length / 2;
-        int spaceRight = text.IndexOf(' ', mid);
-        int spaceLeft = text.LastIndexOf(' ', mid);
-        int splitIdx = spaceRight > 0 && (spaceLeft < 0 || (spaceRight - mid) <= (mid - spaceLeft))
-            ? spaceRight
-            : spaceLeft > 0 ? spaceLeft : mid;
+        var (splitIdx, splitTimeMs) = ResolveSplitPosition(
+            text, segment.StartMs, segment.EndMs, SplitTargetWordText, PlaybackPositionMs);
 
         try
         {
-            await _repository.SplitSegmentAsync(meeting.Id, segment.SegmentId, splitIdx);
+            await _repository.SplitSegmentAsync(meeting.Id, segment.SegmentId, splitIdx, splitTimeMs);
             if (SelectedMeeting?.Id == meeting.Id)
                 await LoadMeetingDetailAsync(meeting);
         }
@@ -1090,14 +1576,50 @@ public partial class MainViewModel : ObservableObject
             var (speakers, segments) = await _repository.GetTranscriptAsync(meeting.Id);
             var translations = await _repository.GetTranslationsBySegmentAsync(meeting.Id);
             var reportRec = await _repository.GetLatestReportAsync(meeting.Id);
+            var runs = await _repository.GetTranscriptRunsAsync(meeting.Id);
+            var remoteJobs = await _repository.GetRemoteJobsForMeetingAsync(meeting.Id);
+            var latestSonioxCache = await _repository.GetLatestRawTrackTranscriptCacheAsync(meeting.Id, AudioChannelKind.Single, "soniox_async")
+                ?? await _repository.GetLatestRawTrackTranscriptCacheAsync(meeting.Id, AudioChannelKind.RemoteLoopback, "soniox_async")
+                ?? await _repository.GetLatestRawTrackTranscriptCacheAsync(meeting.Id, AudioChannelKind.LocalMic, "soniox_async");
             if (loadVersion != _detailLoadVersion || HasRecordingSession || SelectedMeeting?.Id != meeting.Id)
                 return;
 
             bool meetingChanged = _loadedMeetingId != meeting.Id;
-            if (meetingChanged) TranscriptSpeakerFilter = null;
+            if (meetingChanged)
+            {
+                TranscriptSpeakerFilter = null;
+                IsReportPreviewVisible = false;
+                _approvedPreviewViewHash = null;
+            }
             _loadedMeetingId = meeting.Id;
             _loadedSpeakerRecords = speakers.ToList();
             _loadedSegments = segments.ToList();
+
+            // Populate transcript version history
+            TranscriptVersions.Clear();
+            foreach (var r in runs.Where(r => r.Status is "Promoted" or "Completed" || r.IsActive))
+                TranscriptVersions.Add(new TranscriptVersionItemViewModel(r.RunId, r.VersionNumber, r.Provider, r.IsActive || r.RunId == meeting.ActiveTranscriptRunId));
+            HasMultipleTranscriptVersions = TranscriptVersions.Count > 1;
+            SelectedTranscriptVersion = TranscriptVersions.FirstOrDefault(v => v.IsActive) ?? TranscriptVersions.FirstOrDefault();
+
+            // Populate offline Soniox regroup & recovery / cleanup state (ZERO network calls on load!)
+            HasStoredSonioxTokens = latestSonioxCache is not null;
+            OnPropertyChanged(nameof(CanRegroupSoniox));
+            var actionableJob = remoteJobs.FirstOrDefault(j =>
+                j.State != RemoteJobState.TranscriptSaved ||
+                j.CleanupState is RemoteCleanupState.Pending or RemoteCleanupState.Failed or RemoteCleanupState.SkippedOffline ||
+                (!string.IsNullOrWhiteSpace(j.RemoteFileId) && !j.FileDeleted) ||
+                (!string.IsNullOrWhiteSpace(j.RemoteTranscriptionId) && !j.TranscriptionDeleted));
+            _pendingSonioxJob = actionableJob;
+            HasPendingSonioxJob = actionableJob is not null;
+            CanResumePendingSonioxJob = actionableJob is not null && actionableJob.State != RemoteJobState.TranscriptSaved;
+            CanCleanupPendingSonioxJob = actionableJob is not null &&
+                ((!string.IsNullOrWhiteSpace(actionableJob.RemoteFileId) && !actionableJob.FileDeleted) ||
+                 (!string.IsNullOrWhiteSpace(actionableJob.RemoteTranscriptionId) && !actionableJob.TranscriptionDeleted));
+            PendingSonioxBannerText = actionableJob is null
+                ? string.Empty
+                : AppText.Format("Soniox.PendingBanner",
+                    actionableJob.State, actionableJob.CleanupState, actionableJob.TranscriptionDeleted, actionableJob.FileDeleted);
 
             var targetId = meetingChanged ? null : MergeTargetSpeaker?.SpeakerId;
             ActiveSpeakers.Clear();
@@ -1150,10 +1672,11 @@ public partial class MainViewModel : ObservableObject
             ReportEvidence.Clear();
             _loadedReportRecord = reportRec;
             _loadedReport = reportRec is null ? null : JsonSerializer.Deserialize<BilingualMeetingReport>(reportRec.ReportJson);
-            BuildReportSections();
             if (_loadedReport is null || reportRec is null)
             {
                 IsReportStale = false;
+                IsReportWithheldDueToRedaction = false;
+                BuildReportSections();
                 ReportTurkishText = AppText.Get("Message145");
                 ReportEnglishText = AppText.Get("Message146");
                 return;
@@ -1173,7 +1696,7 @@ public partial class MainViewModel : ObservableObject
                         _settings.OpenAiReportModel, _settings.OpenAiApiBaseUrl.TrimEnd('/'),
                         Core.Analysis.ReportPrompt.Version, Core.Analysis.ReportPrompt.SchemaVersion,
                         ["tr", "en"], providerOpts.Budget.OutputLimit, new Dictionary<string, string> { ["reasoning_effort"] = effort });
-                    var excludedIds = segments.Where(s => s.IsExcludedFromReport).Select(s => s.Id).ToArray();
+                    var excludedIds = segments.Where(s => s.IsExcludedFromReport || s.IsRedacted).Select(s => s.Id).ToArray();
                     var currentIdentity = Core.Analysis.AnalysisIdentity.Compute(prepared, cfg, excludedIds,
                         OpenAiGpt54MiniProvider.BuildSystemPrompt(), OpenAiGpt54MiniProvider.BuildStrictReportJsonSchema().ToJsonString());
                     staleByIdentity = !string.Equals(currentIdentity, reportRec.AnalysisIdentity, StringComparison.Ordinal);
@@ -1181,17 +1704,26 @@ public partial class MainViewModel : ObservableObject
                 catch { }
             }
             IsReportStale = staleByIdentity || !string.Equals(currentFp, reportRec.InputFingerprint, StringComparison.Ordinal);
+            IsReportWithheldDueToRedaction = ReportExporter.ShouldWithholdStaleReportForPrivacy(_loadedReport, segments, IsReportStale);
+            BuildReportSections();
+
+            if (IsReportPreviewVisible)
+                TryBuildReportPreview(meeting, speakers, segments);
+
             ReportTurkishText = _exporter.BuildMarkdown(meeting, _loadedReport, speakers, segments,
                 ExportLanguageMode.Turkish, includeTranscript: false, isReportStale: IsReportStale);
             ReportEnglishText = _exporter.BuildMarkdown(meeting, _loadedReport, speakers, segments,
                 ExportLanguageMode.English, includeTranscript: false, isReportStale: IsReportStale);
 
-            var rows = _allLoadedCaptions.ToDictionary(c => c.SegmentId);
-            foreach (var reference in _loadedReport.GetAllCitations().Distinct()
-                .Where(c => rows.TryGetValue(c.SegmentId, out var row) && (_loadedReport.WasMasked || row.OriginalText.Contains(c.Quote, StringComparison.Ordinal)))
-                .OrderBy(c => rows[c.SegmentId].StartMs))
+            if (!IsReportWithheldDueToRedaction)
             {
-                ReportEvidence.Add(rows[reference.SegmentId] with { OriginalText = reference.Quote });
+                var rows = _allLoadedCaptions.ToDictionary(c => c.SegmentId);
+                foreach (var reference in _loadedReport.GetAllCitations().Distinct()
+                    .Where(c => rows.TryGetValue(c.SegmentId, out var row) && !row.IsRedacted && (_loadedReport.WasMasked || row.OriginalText.Contains(c.Quote, StringComparison.Ordinal)))
+                    .OrderBy(c => rows[c.SegmentId].StartMs))
+                {
+                    ReportEvidence.Add(rows[reference.SegmentId] with { OriginalText = reference.Quote });
+                }
             }
         }
         catch (Exception ex)

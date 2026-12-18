@@ -17,6 +17,29 @@ public enum ExportLanguageMode
 /// </summary>
 public sealed class ReportExporter
 {
+    public static bool ShouldWithholdStaleReportForPrivacy(
+        BilingualMeetingReport? report,
+        IReadOnlyList<TranscriptSegment> segments,
+        bool isReportStale)
+    {
+        if (report is null)
+            return false;
+
+        bool anyRedactedRow = segments.Any(s =>
+            s.IsRedacted || string.Equals(s.EditedText, "[REDACTED]", StringComparison.Ordinal));
+        if (isReportStale && anyRedactedRow)
+            return true;
+
+        var redactedIds = segments
+            .Where(s => s.IsRedacted || string.Equals(s.EditedText, "[REDACTED]", StringComparison.Ordinal))
+            .Select(s => s.Id)
+            .ToHashSet();
+        if (redactedIds.Count > 0 && report.GetAllCitations().Any(c => redactedIds.Contains(c.SegmentId)))
+            return true;
+
+        return false;
+    }
+
     public string BuildMarkdown(
         MeetingRecord meeting,
         BilingualMeetingReport? report,
@@ -24,11 +47,13 @@ public sealed class ReportExporter
         IReadOnlyList<TranscriptSegment> segments,
         ExportLanguageMode languageMode = ExportLanguageMode.Bilingual,
         bool includeTranscript = true,
-        bool isReportStale = false)
+        bool isReportStale = false,
+        bool allowStaleRedactedReport = false)
     {
         var sb = new StringBuilder();
         var speakerMap = speakers.ToDictionary(s => s.Id);
         var segmentsById = segments.ToDictionary(s => s.Id);
+        bool withholdReport = !allowStaleRedactedReport && ShouldWithholdStaleReportForPrivacy(report, segments, isReportStale);
 
         sb.AppendLine($"# {meeting.Title}");
         sb.AppendLine();
@@ -37,7 +62,14 @@ public sealed class ReportExporter
         sb.AppendLine($"- **Katılımcılar / Participants:** {string.Join(", ", speakers.Where(s => !s.IsFiltered && s.MergedIntoSpeakerId is null).Select(s => s.DisplayName))}");
         sb.AppendLine();
 
-        if (report is not null)
+        if (withholdReport)
+        {
+            sb.AppendLine(languageMode == ExportLanguageMode.English
+                ? "> Prior report and quotes were omitted from export because one or more transcript lines were redacted. Generate a new report after reviewing."
+                : "> Bir veya daha fazla konuşma satırı gizlendiği için önceki rapor ve alıntılar dışa aktarımdan çıkarıldı. İnceleme sonrası yeni rapor oluşturun.");
+            sb.AppendLine();
+        }
+        else if (report is not null)
         {
             if (isReportStale)
             {
@@ -191,8 +223,11 @@ public sealed class ReportExporter
         IReadOnlyList<TranscriptSegment> segments,
         bool isReportStale = false,
         MeetingReportRecord? reportMetadata = null,
-        bool includeExcludedSegments = true)
+        bool includeExcludedSegments = true,
+        bool allowStaleRedactedReport = false)
     {
+        bool withholdReport = !allowStaleRedactedReport && ShouldWithholdStaleReportForPrivacy(report, segments, isReportStale);
+        var exportedReport = withholdReport ? null : report;
         var speakerMap = speakers.ToDictionary(s => s.Id);
         var orderedSegments = segments
             .Where(s => includeExcludedSegments || !s.IsExcludedFromReport)
@@ -240,8 +275,9 @@ public sealed class ReportExporter
                 isFiltered = sp.IsFiltered
             }).ToArray(),
             transcript = orderedSegments,
-            report,
+            report = exportedReport,
             reportStale = isReportStale,
+            priorReportOmittedDueToRedaction = withholdReport,
             analysisMetadata = reportMetadata is null ? null : new
             {
                 version = reportMetadata.Version,

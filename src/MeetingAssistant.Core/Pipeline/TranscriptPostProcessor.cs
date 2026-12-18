@@ -333,12 +333,23 @@ public sealed class TranscriptPostProcessor
                     && !tokIsPurePunct
                     && (tokHasSpeakerChangeHint || currentHasSpeakerChangeHint || pauseSincePrev >= QuestionResponsePauseSplitMs);
 
+                // Never break inside a word (explicit Subword token with no leading whitespace and tiny gap)
+                // or immediately before standalone punctuation when speaker and speech-type are unchanged.
+                bool isMidWordContinuation = tok.TimingPrecision == TokenTimingPrecision.Subword
+                    && pauseSincePrev < 250
+                    && tok.Text.Length > 0
+                    && !char.IsWhiteSpace(tok.Text[0])
+                    && sb.Length > 0
+                    && !char.IsWhiteSpace(sb[^1]);
+                bool allowSoftBoundarySplit = !tokIsPurePunct && !isMidWordContinuation;
+
                 if (speakerChanged ||
                     nonSpeechBoundary ||
-                    questionTurnBoundary ||
-                    pauseSincePrev >= SentencePauseSplitMs ||
-                    (prevEndsWithSentencePunct && currentDurMs >= MaxSegmentDurationMs) ||
-                    currentDurMs >= MaxSegmentDurationMs + 6_000)
+                    (allowSoftBoundarySplit && (
+                        questionTurnBoundary ||
+                        pauseSincePrev >= SentencePauseSplitMs ||
+                        (prevEndsWithSentencePunct && currentDurMs >= MaxSegmentDurationMs) ||
+                        currentDurMs >= MaxSegmentDurationMs + 6_000)))
                 {
                     Flush();
                     currentNormalizedSpeaker = tokSpeaker;

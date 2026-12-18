@@ -54,7 +54,7 @@ public partial class MainViewModel
     public int TotalMeetingCount => Meetings.Count;
     public bool HasMeetings => Meetings.Count > 0;
     public bool HasTasks => _savedTasks.Count > 0;
-    public bool HasReport => _loadedReport is not null && HasLoadedMeeting();
+    public bool HasReport => _loadedReport is not null && !IsReportWithheldDueToRedaction && HasLoadedMeeting();
     public bool RequiresApplication => SelectedCaptureMode != CaptureMode.MicOnly;
     public bool HasRecordingSession => IsRecording || _activeRecordingMeeting is not null;
     public bool CanSetup => _activeRecordingMeeting is null && !IsRecording && !StartCaptureCommand.IsRunning && !StopCaptureCommand.IsRunning && !ImportAudioFileCommand.IsRunning;
@@ -103,7 +103,19 @@ public partial class MainViewModel
         _changingLanguage = true;
         ApplicationLanguage = AppText.Language;
         _changingLanguage = false;
-        LocalizationService.Instance.LanguageChanged += (_, _) => RefreshLanguage();
+        var ownerDispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        EventHandler? onLangChanged = null;
+        onLangChanged = (_, _) =>
+        {
+            if (ownerDispatcher.HasShutdownStarted || ownerDispatcher.HasShutdownFinished)
+            {
+                LocalizationService.Instance.LanguageChanged -= onLangChanged;
+                return;
+            }
+            if (ownerDispatcher.CheckAccess()) RefreshLanguage();
+            else ownerDispatcher.BeginInvoke(new Action(RefreshLanguage));
+        };
+        LocalizationService.Instance.LanguageChanged += onLangChanged;
         RefreshFilterLabels();
         HistoryView.Filter = value => value is MeetingRecord m
             && m.Title.Contains(HistorySearch.Trim(), StringComparison.CurrentCultureIgnoreCase)
@@ -262,7 +274,7 @@ public partial class MainViewModel
 
     private void NotifyDetail()
     {
-        foreach (var name in new[] { nameof(CanAnalyze), nameof(CanExport), nameof(CanExportWav), nameof(IsProcessing), nameof(SelectedStatusText), nameof(SelectedDurationText), nameof(HasReport), nameof(ActiveMeetingTitle), nameof(ActiveAudioSource) })
+        foreach (var name in new[] { nameof(CanAnalyze), nameof(CanRegroupSoniox), nameof(CanExport), nameof(CanExportWav), nameof(IsProcessing), nameof(SelectedStatusText), nameof(SelectedDurationText), nameof(HasReport), nameof(ActiveMeetingTitle), nameof(ActiveAudioSource), nameof(IsVoiceProfilesEnabled), nameof(HasSavedVoiceProfiles) })
             OnPropertyChanged(name);
     }
 
@@ -276,7 +288,17 @@ public partial class MainViewModel
             var stored = await _repository.GetLatestReportAsync(meeting.Id);
             if (version != _overviewVersion) return;
             if (stored is null) continue;
-            try { if (JsonSerializer.Deserialize<BilingualMeetingReport>(stored.ReportJson) is { } report) reports[meeting.Id] = report; }
+            try
+            {
+                if (JsonSerializer.Deserialize<BilingualMeetingReport>(stored.ReportJson) is { } report)
+                {
+                    var segs = await _repository.GetSegmentsAsync(meeting.Id);
+                    if (segs.Any(s => s.IsRedacted) &&
+                        Core.Export.ReportExporter.ShouldWithholdStaleReportForPrivacy(report, segs, isReportStale: true))
+                        continue;
+                    reports[meeting.Id] = report;
+                }
+            }
             catch (JsonException) { AddLog(AppText.Get("Message169")); }
         }
         CompletedReportCount = reports.Count;
@@ -313,7 +335,7 @@ public partial class MainViewModel
         TurkishReportSections.Clear();
         EnglishReportSections.Clear();
         OnPropertyChanged(nameof(HasReport));
-        if (_loadedReport is not { } r) return;
+        if (_loadedReport is not { } r || IsReportWithheldDueToRedaction) return;
         foreach (var section in ProjectReportSections(r, ReportLanguageIndex == 1)) ReportSections.Add(section);
         foreach (var section in ProjectReportSections(r, false)) TurkishReportSections.Add(section);
         foreach (var section in ProjectReportSections(r, true)) EnglishReportSections.Add(section);

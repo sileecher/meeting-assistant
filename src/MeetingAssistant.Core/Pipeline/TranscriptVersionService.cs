@@ -13,7 +13,9 @@ public static class TranscriptVersionService
     public const string CurrentPrepVersion = "prep-v2";
     private const double UnambiguousIoUThreshold = 0.70;
     private const double CompetingIoUThreshold = 0.30;
-    private const long RestrictionOverlapThresholdMs = 150;
+
+    private static bool AreChannelsCompatible(AudioChannelKind a, AudioChannelKind b) =>
+        a == b || a == AudioChannelKind.Single || b == AudioChannelKind.Single;
 
     public static string ComputeAudioSha256(string filePath)
     {
@@ -88,9 +90,19 @@ public static class TranscriptVersionService
 
         foreach (var cand in candidateSegments)
         {
+            var candChannel = candSpeakerById.TryGetValue(cand.SpeakerId, out var cSpk)
+                ? cSpk.SourceChannel
+                : AudioChannelKind.Single;
+
             var overlaps = new List<(TranscriptSegment Prev, double IoU, long OverlapMs)>();
             foreach (var prev in previousSegments)
             {
+                var prevChannel = prevSpeakerById.TryGetValue(prev.SpeakerId, out var pSpk)
+                    ? pSpk.SourceChannel
+                    : AudioChannelKind.Single;
+                if (!AreChannelsCompatible(candChannel, prevChannel))
+                    continue;
+
                 long overlapStart = Math.Max(cand.StartMs, prev.StartMs);
                 long overlapEnd = Math.Min(cand.EndMs, prev.EndMs);
                 long overlapMs = Math.Max(0, overlapEnd - overlapStart);
@@ -110,6 +122,33 @@ public static class TranscriptVersionService
                 continue;
             }
 
+            // 1. Privacy & inclusion decisions are strictly decoupled from speaker-identity matching:
+            //    apply the MOST restrictive scope across ALL positive overlaps so redacted or excluded
+            //    speech can never re-enter AI report input when rows merge, split, or shift boundaries.
+            bool anyPrevRedacted = overlaps.Any(o =>
+                o.Prev.IsRedacted || string.Equals(o.Prev.EditedText, "[REDACTED]", StringComparison.Ordinal));
+            bool anyPrevExcluded = overlaps.Any(o =>
+                o.Prev.IsExcludedFromReport ||
+                (prevSpeakerById.TryGetValue(o.Prev.SpeakerId, out var ps) && ps.IsFiltered));
+
+            if (anyPrevRedacted)
+            {
+                string? customPlaceholder = overlaps.Count == 1 && !string.IsNullOrWhiteSpace(overlaps[0].Prev.EditedText)
+                    && !string.Equals(overlaps[0].Prev.EditedText, overlaps[0].Prev.Text, StringComparison.Ordinal)
+                    ? overlaps[0].Prev.EditedText
+                    : "[REDACTED]";
+                cand.IsRedacted = true;
+                cand.IsExcludedFromReport = true;
+                cand.EditedText = customPlaceholder;
+                preservedRestrictionCount++;
+            }
+            else if (anyPrevExcluded && !cand.IsExcludedFromReport)
+            {
+                cand.IsExcludedFromReport = true;
+                preservedRestrictionCount++;
+            }
+
+            // 2. Speaker identity carryover requires an unambiguous 1:1 temporal match.
             var ranked = overlaps.OrderByDescending(o => o.IoU).ThenByDescending(o => o.OverlapMs).ToList();
             var best = ranked[0];
             bool hasCompetingOverlap = ranked.Count > 1 && ranked[1].IoU >= CompetingIoUThreshold;
@@ -119,20 +158,6 @@ public static class TranscriptVersionService
             {
                 matchedCount++;
                 matchedPreviousIds.Add(best.Prev.Id);
-
-                if (best.Prev.IsExcludedFromReport && !cand.IsExcludedFromReport)
-                {
-                    cand.IsExcludedFromReport = true;
-                    preservedRestrictionCount++;
-                }
-
-                if (best.Prev.IsRedacted)
-                {
-                    cand.IsRedacted = true;
-                    cand.IsExcludedFromReport = true;
-                    cand.EditedText = string.IsNullOrWhiteSpace(best.Prev.EditedText) ? "[REDACTED]" : best.Prev.EditedText;
-                    preservedRestrictionCount++;
-                }
 
                 // Collect verified speaker name vote only when previous speaker was explicitly verified by user.
                 if (prevSpeakerById.TryGetValue(best.Prev.SpeakerId, out var prevSpk) &&
@@ -149,23 +174,6 @@ public static class TranscriptVersionService
             else
             {
                 ambiguousCount++;
-                // NEVER carry speaker name to an ambiguous match.
-                // NEVER silently drop previous exclusion or redaction on overlapping ambiguous matches.
-                bool anyPrevExcluded = overlaps.Any(o => o.OverlapMs >= RestrictionOverlapThresholdMs && o.Prev.IsExcludedFromReport);
-                bool anyPrevRedacted = overlaps.Any(o => o.OverlapMs >= RestrictionOverlapThresholdMs && o.Prev.IsRedacted);
-
-                if (anyPrevRedacted)
-                {
-                    cand.IsRedacted = true;
-                    cand.IsExcludedFromReport = true;
-                    cand.EditedText = "[REDACTED]";
-                    preservedRestrictionCount++;
-                }
-                else if (anyPrevExcluded && !cand.IsExcludedFromReport)
-                {
-                    cand.IsExcludedFromReport = true;
-                    preservedRestrictionCount++;
-                }
             }
         }
 

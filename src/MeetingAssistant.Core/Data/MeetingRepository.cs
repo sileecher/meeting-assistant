@@ -85,7 +85,7 @@ public interface IMeetingRepository
         => Task.CompletedTask;
     Task<MeetingTranscript?> GetTranscriptVersionSnapshotAsync(string runId, CancellationToken ct = default)
         => Task.FromResult<MeetingTranscript?>(null);
-    Task PromoteTranscriptRunAsync(string meetingId, string runId, IReadOnlyList<SpeakerRecord> speakers, IReadOnlyList<TranscriptSegment> segments, CancellationToken ct = default)
+    Task PromoteTranscriptRunAsync(string meetingId, string runId, IReadOnlyList<SpeakerRecord> speakers, IReadOnlyList<TranscriptSegment> segments, CancellationToken ct = default, string? sttProvider = null)
         => ReplaceSpeakersAndSegmentsAsync(meetingId, TranscriptSourceMode.AsyncRefined, speakers, segments, ct);
     Task<bool> RollbackToTranscriptRunAsync(string meetingId, string targetRunId, CancellationToken ct = default)
         => Task.FromResult(false);
@@ -518,6 +518,31 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
                 created_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_raw_stt_meeting_channel ON raw_stt_cache(meeting_id, source_channel, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS meeting_raw_stt_links (
+                meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+                source_channel TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                cache_key TEXT NOT NULL,
+                audio_hash TEXT NOT NULL,
+                prep_version TEXT NOT NULL,
+                model_version TEXT NOT NULL,
+                language TEXT NOT NULL,
+                effective_options_json TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (meeting_id, source_channel, provider, cache_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_meeting_raw_stt_lookup ON meeting_raw_stt_links(meeting_id, source_channel, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_meeting_raw_stt_cache_key ON meeting_raw_stt_links(cache_key);
+
+            INSERT OR IGNORE INTO meeting_raw_stt_links (
+                meeting_id, source_channel, provider, cache_key, audio_hash, prep_version,
+                model_version, language, effective_options_json, result_json, created_at
+            )
+            SELECT meeting_id, source_channel, provider, cache_key, audio_hash, prep_version,
+                   model_version, language, effective_options_json, result_json, created_at
+            FROM raw_stt_cache;
 
             CREATE TABLE IF NOT EXISTS diarization_cache (
                 cache_key TEXT PRIMARY KEY,
@@ -1381,10 +1406,36 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
             throw new ArgumentException("Invalid meeting ID.", nameof(meetingId));
 
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        // Preserve shared content-addressed raw_stt_cache entries referenced by other meetings before ON DELETE CASCADE runs.
+        await using (var reassign = conn.CreateCommand())
+        {
+            reassign.Transaction = tx;
+            reassign.CommandText = """
+                UPDATE raw_stt_cache
+                SET meeting_id = (
+                    SELECT l.meeting_id
+                    FROM meeting_raw_stt_links l
+                    WHERE l.cache_key = raw_stt_cache.cache_key AND l.meeting_id <> $id
+                    LIMIT 1
+                )
+                WHERE meeting_id = $id
+                  AND EXISTS (
+                      SELECT 1 FROM meeting_raw_stt_links l
+                      WHERE l.cache_key = raw_stt_cache.cache_key AND l.meeting_id <> $id
+                  );
+                """;
+            reassign.Parameters.AddWithValue("$id", meetingId);
+            await reassign.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
         await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = "DELETE FROM meetings WHERE id = $id;";
         cmd.Parameters.AddWithValue("$id", meetingId);
         int affected = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
 
         if (affected > 0 && deleteRecordingDirectory)
         {
@@ -1998,12 +2049,18 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
     }
 
     public async Task PromoteTranscriptRunAsync(
-        string meetingId, string runId, IReadOnlyList<SpeakerRecord> speakers, IReadOnlyList<TranscriptSegment> segments, CancellationToken ct = default)
+        string meetingId,
+        string runId,
+        IReadOnlyList<SpeakerRecord> speakers,
+        IReadOnlyList<TranscriptSegment> segments,
+        CancellationToken ct = default,
+        string? sttProvider = null)
     {
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
 
-        // Archive previous active state into its snapshot before replacing active rows.
+        // Archive previous active state (including all manual edits, redactions, exclusions, and renames)
+        // into its snapshot BEFORE changing active_transcript_run_id or replacing active rows.
         string? prevRunId = null;
         await using (var prevCmd = conn.CreateCommand())
         {
@@ -2014,7 +2071,7 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         }
         var currentSpeakers = await ReadAllSpeakersInternalAsync(conn, tx, meetingId, ct).ConfigureAwait(false);
         var currentSegments = await ReadSegmentsAsync(conn, tx, meetingId, ct).ConfigureAwait(false);
-        if (currentSegments.Count > 0)
+        if (currentSegments.Count > 0 && !string.Equals(prevRunId, runId, StringComparison.Ordinal))
         {
             if (string.IsNullOrWhiteSpace(prevRunId))
             {
@@ -2041,7 +2098,8 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
 
         // Replace active segments and speakers atomically.
         await RestoreTranscriptStateInternalAsync(conn, tx, meetingId, TranscriptSourceMode.AsyncRefined, speakers, segments, preserveIds: false, ct).ConfigureAwait(false);
-        await SaveSnapshotInternalAsync(conn, tx, runId, meetingId, speakers, segments, ct).ConfigureAwait(false);
+        var insertedSegments = await ReadSegmentsAsync(conn, tx, meetingId, ct).ConfigureAwait(false);
+        await SaveSnapshotInternalAsync(conn, tx, runId, meetingId, speakers, insertedSegments, ct).ConfigureAwait(false);
 
         await using (var deactivate = conn.CreateCommand())
         {
@@ -2065,6 +2123,7 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
                 UPDATE meetings
                 SET transcript_source = 'AsyncRefined',
                     active_transcript_run_id = $rid,
+                    stt_provider = COALESCE($prov, stt_provider),
                     status = $status,
                     error_message = NULL,
                     updated_at = $now
@@ -2072,6 +2131,7 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
                 """;
             updMeeting.Parameters.AddWithValue("$rid", runId);
             updMeeting.Parameters.AddWithValue("$mid", meetingId);
+            updMeeting.Parameters.AddWithValue("$prov", (object?)sttProvider ?? DBNull.Value);
             updMeeting.Parameters.AddWithValue("$status", segments.All(s => s.IsFiller)
                 ? MeetingStatus.NoSpeech.ToString() : MeetingStatus.TranscriptReady.ToString());
             updMeeting.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
@@ -2101,6 +2161,42 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
             segmentsJson = r.GetString(1);
         }
 
+        // Archive the currently active version's latest manual edits/redactions BEFORE switching away from it!
+        string? currentActiveRunId = null;
+        await using (var curCmd = conn.CreateCommand())
+        {
+            curCmd.Transaction = tx;
+            curCmd.CommandText = "SELECT active_transcript_run_id FROM meetings WHERE id = $mid;";
+            curCmd.Parameters.AddWithValue("$mid", meetingId);
+            currentActiveRunId = await curCmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+        }
+        if (!string.IsNullOrWhiteSpace(currentActiveRunId) &&
+            !string.Equals(currentActiveRunId, targetRunId, StringComparison.Ordinal))
+        {
+            var currentSpeakers = await ReadAllSpeakersInternalAsync(conn, tx, meetingId, ct).ConfigureAwait(false);
+            var currentSegments = await ReadSegmentsAsync(conn, tx, meetingId, ct).ConfigureAwait(false);
+            if (currentSegments.Count > 0)
+                await SaveSnapshotInternalAsync(conn, tx, currentActiveRunId, meetingId, currentSpeakers, currentSegments, ct).ConfigureAwait(false);
+        }
+
+        string? targetProvider = null;
+        await using (var provCmd = conn.CreateCommand())
+        {
+            provCmd.Transaction = tx;
+            provCmd.CommandText = "SELECT provider FROM transcript_runs WHERE run_id = $rid AND meeting_id = $mid;";
+            provCmd.Parameters.AddWithValue("$rid", targetRunId);
+            provCmd.Parameters.AddWithValue("$mid", meetingId);
+            var rawProv = await provCmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+            if (!string.IsNullOrWhiteSpace(rawProv))
+            {
+                targetProvider = rawProv.StartsWith("soniox", StringComparison.OrdinalIgnoreCase)
+                    ? "soniox_async"
+                    : rawProv.StartsWith("whisper", StringComparison.OrdinalIgnoreCase)
+                        ? "whisper_local"
+                        : null;
+            }
+        }
+
         var speakers = JsonSerializer.Deserialize<List<SpeakerRecord>>(speakersJson) ?? new();
         var segments = JsonSerializer.Deserialize<List<TranscriptSegment>>(segmentsJson) ?? new();
         await RestoreTranscriptStateInternalAsync(conn, tx, meetingId, TranscriptSourceMode.AsyncRefined, speakers, segments, preserveIds: true, ct).ConfigureAwait(false);
@@ -2122,8 +2218,18 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
         await using (var updMeeting = conn.CreateCommand())
         {
             updMeeting.Transaction = tx;
-            updMeeting.CommandText = "UPDATE meetings SET active_transcript_run_id = $rid, updated_at = $now WHERE id = $mid;";
+            updMeeting.CommandText = """
+                UPDATE meetings
+                SET active_transcript_run_id = $rid,
+                    stt_provider = COALESCE($prov, stt_provider),
+                    status = $status,
+                    updated_at = $now
+                WHERE id = $mid;
+                """;
             updMeeting.Parameters.AddWithValue("$rid", targetRunId);
+            updMeeting.Parameters.AddWithValue("$prov", (object?)targetProvider ?? DBNull.Value);
+            updMeeting.Parameters.AddWithValue("$status", segments.Count > 0 && segments.All(s => s.IsFiller)
+                ? MeetingStatus.NoSpeech.ToString() : MeetingStatus.TranscriptReady.ToString());
             updMeeting.Parameters.AddWithValue("$mid", meetingId);
             updMeeting.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
             await updMeeting.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -2136,17 +2242,42 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
     public async Task<RawTrackTranscriptCacheEntry?> GetRawTrackTranscriptCacheAsync(string cacheKey, CancellationToken ct = default)
     {
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT * FROM raw_stt_cache WHERE cache_key = $key;";
-        cmd.Parameters.AddWithValue("$key", cacheKey);
-        await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await r.ReadAsync(ct).ConfigureAwait(false) ? ReadRawCache(r) : null;
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT * FROM raw_stt_cache WHERE cache_key = $key;";
+            cmd.Parameters.AddWithValue("$key", cacheKey);
+            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (await r.ReadAsync(ct).ConfigureAwait(false))
+                return ReadRawCache(r);
+        }
+
+        await using (var linkCmd = conn.CreateCommand())
+        {
+            linkCmd.CommandText = "SELECT * FROM meeting_raw_stt_links WHERE cache_key = $key ORDER BY created_at DESC LIMIT 1;";
+            linkCmd.Parameters.AddWithValue("$key", cacheKey);
+            await using var lr = await linkCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            return await lr.ReadAsync(ct).ConfigureAwait(false) ? ReadRawCache(lr) : null;
+        }
     }
 
     public async Task<RawTrackTranscriptCacheEntry?> GetLatestRawTrackTranscriptCacheAsync(
         string meetingId, AudioChannelKind channel, string? provider = null, CancellationToken ct = default)
     {
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using (var linkCmd = conn.CreateCommand())
+        {
+            linkCmd.CommandText = string.IsNullOrWhiteSpace(provider)
+                ? "SELECT * FROM meeting_raw_stt_links WHERE meeting_id = $mid AND source_channel = $ch ORDER BY created_at DESC LIMIT 1;"
+                : "SELECT * FROM meeting_raw_stt_links WHERE meeting_id = $mid AND source_channel = $ch AND provider = $prov ORDER BY created_at DESC LIMIT 1;";
+            linkCmd.Parameters.AddWithValue("$mid", meetingId);
+            linkCmd.Parameters.AddWithValue("$ch", channel.ToString());
+            if (!string.IsNullOrWhiteSpace(provider))
+                linkCmd.Parameters.AddWithValue("$prov", provider);
+            await using var lr = await linkCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (await lr.ReadAsync(ct).ConfigureAwait(false))
+                return ReadRawCache(lr);
+        }
+
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = string.IsNullOrWhiteSpace(provider)
             ? "SELECT * FROM raw_stt_cache WHERE meeting_id = $mid AND source_channel = $ch ORDER BY created_at DESC LIMIT 1;"
@@ -2162,28 +2293,62 @@ public sealed class SqliteMeetingRepository : IMeetingRepository
     public async Task SaveRawTrackTranscriptCacheAsync(RawTrackTranscriptCacheEntry entry, CancellationToken ct = default)
     {
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO raw_stt_cache (
-                cache_key, meeting_id, source_channel, audio_hash, prep_version,
-                provider, model_version, language, effective_options_json, result_json, created_at
-            ) VALUES (
-                $key, $mid, $ch, $hash, $prep, $prov, $model, $lang, $opts, $res, $at
-            )
-            ON CONFLICT(cache_key) DO UPDATE SET result_json = excluded.result_json, created_at = excluded.created_at;
-            """;
-        cmd.Parameters.AddWithValue("$key", entry.CacheKey);
-        cmd.Parameters.AddWithValue("$mid", entry.MeetingId);
-        cmd.Parameters.AddWithValue("$ch", entry.Channel.ToString());
-        cmd.Parameters.AddWithValue("$hash", entry.AudioHash);
-        cmd.Parameters.AddWithValue("$prep", entry.PrepVersion);
-        cmd.Parameters.AddWithValue("$prov", entry.Provider);
-        cmd.Parameters.AddWithValue("$model", entry.ModelVersion);
-        cmd.Parameters.AddWithValue("$lang", entry.Language);
-        cmd.Parameters.AddWithValue("$opts", entry.EffectiveOptionsJson ?? "{}");
-        cmd.Parameters.AddWithValue("$res", entry.ResultJson);
-        cmd.Parameters.AddWithValue("$at", entry.CreatedAt.ToString("O"));
-        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO raw_stt_cache (
+                    cache_key, meeting_id, source_channel, audio_hash, prep_version,
+                    provider, model_version, language, effective_options_json, result_json, created_at
+                ) VALUES (
+                    $key, $mid, $ch, $hash, $prep, $prov, $model, $lang, $opts, $res, $at
+                )
+                ON CONFLICT(cache_key) DO UPDATE SET result_json = excluded.result_json, created_at = excluded.created_at;
+                """;
+            cmd.Parameters.AddWithValue("$key", entry.CacheKey);
+            cmd.Parameters.AddWithValue("$mid", entry.MeetingId);
+            cmd.Parameters.AddWithValue("$ch", entry.Channel.ToString());
+            cmd.Parameters.AddWithValue("$hash", entry.AudioHash);
+            cmd.Parameters.AddWithValue("$prep", entry.PrepVersion);
+            cmd.Parameters.AddWithValue("$prov", entry.Provider);
+            cmd.Parameters.AddWithValue("$model", entry.ModelVersion);
+            cmd.Parameters.AddWithValue("$lang", entry.Language);
+            cmd.Parameters.AddWithValue("$opts", entry.EffectiveOptionsJson ?? "{}");
+            cmd.Parameters.AddWithValue("$res", entry.ResultJson);
+            cmd.Parameters.AddWithValue("$at", entry.CreatedAt.ToString("O"));
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await using (var linkCmd = conn.CreateCommand())
+        {
+            linkCmd.Transaction = tx;
+            linkCmd.CommandText = """
+                INSERT INTO meeting_raw_stt_links (
+                    meeting_id, source_channel, provider, cache_key, audio_hash, prep_version,
+                    model_version, language, effective_options_json, result_json, created_at
+                ) VALUES (
+                    $mid, $ch, $prov, $key, $hash, $prep, $model, $lang, $opts, $res, $at
+                )
+                ON CONFLICT(meeting_id, source_channel, provider, cache_key)
+                DO UPDATE SET result_json = excluded.result_json, created_at = excluded.created_at;
+                """;
+            linkCmd.Parameters.AddWithValue("$mid", entry.MeetingId);
+            linkCmd.Parameters.AddWithValue("$ch", entry.Channel.ToString());
+            linkCmd.Parameters.AddWithValue("$prov", entry.Provider);
+            linkCmd.Parameters.AddWithValue("$key", entry.CacheKey);
+            linkCmd.Parameters.AddWithValue("$hash", entry.AudioHash);
+            linkCmd.Parameters.AddWithValue("$prep", entry.PrepVersion);
+            linkCmd.Parameters.AddWithValue("$model", entry.ModelVersion);
+            linkCmd.Parameters.AddWithValue("$lang", entry.Language);
+            linkCmd.Parameters.AddWithValue("$opts", entry.EffectiveOptionsJson ?? "{}");
+            linkCmd.Parameters.AddWithValue("$res", entry.ResultJson);
+            linkCmd.Parameters.AddWithValue("$at", entry.CreatedAt.ToString("O"));
+            await linkCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 
     private static RawTrackTranscriptCacheEntry ReadRawCache(SqliteDataReader r) => new()

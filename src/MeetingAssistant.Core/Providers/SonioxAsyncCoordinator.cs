@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using System.Text.Json;
 using MeetingAssistant.Core.Config;
 using MeetingAssistant.Core.Data;
@@ -79,130 +80,206 @@ public sealed class SonioxAsyncCoordinator
                 AppText.Get("Soniox.MixedTrackConflict"), jobs, streams, 0, false);
         }
 
-        // Check Soniox 300-minute single-file duration limit BEFORE any network request.
-        foreach (var track in tracks)
+        // Check Soniox 300-minute single-file duration limit and open immutable read-locked streams
+        // BEFORE any network request so file contents cannot change between hash verification and upload.
+        var openedStreams = new Dictionary<AudioChannelKind, FileStream>();
+        try
         {
-            if (string.IsNullOrWhiteSpace(track.LocalAudioPath) || !File.Exists(track.LocalAudioPath))
+            var verifiedTracks = new List<SonioxAudioTrackInput>(tracks.Count);
+            foreach (var track in tracks)
             {
-                return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.InvalidAudio,
-                    AppText.Format("Message044", AppText.Channel(track.Channel)), jobs, streams, 0, false);
-            }
-            if (track.DurationMs > SonioxConsentBuilder.MaxSingleFileDurationMs)
-            {
-                return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.DurationLimitExceeded,
-                    AppText.Get("Soniox.DurationLimitExceeded"), jobs, streams, 0, false);
-            }
-        }
-
-        var model = string.IsNullOrWhiteSpace(options.Consent.Model) ? _settings.SonioxAsyncModel : options.Consent.Model;
-        var expectedFingerprint = SonioxConsentBuilder.ComputeConsentFingerprint(
-            meeting.Id, tracks, model, options.Consent.LanguageHints, options.Consent.ContextTerms);
-        if (!string.Equals(expectedFingerprint, options.Consent.ConsentFingerprint, StringComparison.Ordinal))
-        {
-            return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.ConsentMismatch,
-                AppText.Get("Soniox.ConsentChanged"), jobs, streams, 0, false);
-        }
-
-        // 3. API key check (separate DPAPI store)
-        var apiKey = _secretStore.LoadSonioxAsyncApiKey();
-        if (string.IsNullOrWhiteSpace(apiKey))
-        {
-            return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.MissingApiKey,
-                AppText.Get("Soniox.MissingKey"), jobs, streams, 0, false);
-        }
-
-        var runId = string.IsNullOrWhiteSpace(options.RunId) ? Guid.NewGuid().ToString("N") : options.RunId;
-
-        // 4. Process each channel with durable state machine and double-click/duplicate-POST guard.
-        foreach (var track in tracks.OrderBy(t => t.Channel))
-        {
-            var lockKey = $"{meeting.Id}:{track.Channel}";
-            if (!_inFlightKeys.TryAdd(lockKey, 0))
-            {
-                return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.AmbiguousRemoteState,
-                    AppText.Get("Soniox.AlreadyInFlight"), jobs, streams, 0, true);
-            }
-
-            try
-            {
-                var existingJobs = await _repository.GetRemoteJobsForMeetingAsync(meeting.Id, ct).ConfigureAwait(false);
-                var existingForChannel = existingJobs.FirstOrDefault(j =>
-                    j.Channel == track.Channel &&
-                    j.ConsentFingerprint == expectedFingerprint &&
-                    j.State is RemoteJobState.UploadPending or RemoteJobState.Uploaded or RemoteJobState.CreatePending
-                        or RemoteJobState.Queued or RemoteJobState.Processing or RemoteJobState.Completed
-                        or RemoteJobState.AmbiguousUpload or RemoteJobState.AmbiguousCreate);
-
-                if (existingForChannel is not null)
+                if (string.IsNullOrWhiteSpace(track.LocalAudioPath) || !File.Exists(track.LocalAudioPath))
                 {
-                    jobs.Add(existingForChannel);
-                    if (existingForChannel.State is RemoteJobState.AmbiguousUpload or RemoteJobState.AmbiguousCreate)
+                    return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.InvalidAudio,
+                        AppText.Format("Message044", AppText.Channel(track.Channel)), jobs, streams, 0, false);
+                }
+                if (track.DurationMs > SonioxConsentBuilder.MaxSingleFileDurationMs)
+                {
+                    return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.DurationLimitExceeded,
+                        AppText.Get("Soniox.DurationLimitExceeded"), jobs, streams, 0, false);
+                }
+
+                var fs = new FileStream(track.LocalAudioPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                    bufferSize: 64 * 1024, useAsync: true);
+                openedStreams[track.Channel] = fs;
+                var liveSha256 = Convert.ToHexString(await SHA256.HashDataAsync(fs, ct).ConfigureAwait(false)).ToLowerInvariant();
+                fs.Position = 0;
+
+                if (!string.Equals(liveSha256, track.AudioSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.ConsentMismatch,
+                        AppText.Get("Soniox.ConsentChanged"), jobs, streams, 0, false);
+                }
+
+                verifiedTracks.Add(track with { AudioSha256 = liveSha256 });
+            }
+
+            var model = string.IsNullOrWhiteSpace(options.Consent.Model) ? _settings.SonioxAsyncModel : options.Consent.Model;
+            var expectedFingerprint = SonioxConsentBuilder.ComputeConsentFingerprint(
+                meeting.Id, verifiedTracks, model, options.Consent.LanguageHints, options.Consent.ContextTerms);
+            if (!string.Equals(expectedFingerprint, options.Consent.ConsentFingerprint, StringComparison.Ordinal))
+            {
+                return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.ConsentMismatch,
+                    AppText.Get("Soniox.ConsentChanged"), jobs, streams, 0, false);
+            }
+
+            // 3. API key check (separate DPAPI store)
+            var apiKey = _secretStore.LoadSonioxAsyncApiKey();
+            if (string.IsNullOrWhiteSpace(apiKey))
+            {
+                return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.MissingApiKey,
+                    AppText.Get("Soniox.MissingKey"), jobs, streams, 0, false);
+            }
+
+            var runId = string.IsNullOrWhiteSpace(options.RunId) ? Guid.NewGuid().ToString("N") : options.RunId;
+
+            // 4. Process each channel with durable state machine and double-click/duplicate-POST guard.
+            foreach (var track in verifiedTracks.OrderBy(t => t.Channel))
+            {
+                var lockKey = $"{meeting.Id}:{track.Channel}";
+                if (!_inFlightKeys.TryAdd(lockKey, 0))
+                {
+                    return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.AmbiguousRemoteState,
+                        AppText.Get("Soniox.AlreadyInFlight"), jobs, streams, 0, true);
+                }
+
+                try
+                {
+                    var existingJobs = await _repository.GetRemoteJobsForMeetingAsync(meeting.Id, ct).ConfigureAwait(false);
+                    var existingForChannel = existingJobs.FirstOrDefault(j =>
+                        j.Channel == track.Channel &&
+                        j.ConsentFingerprint == expectedFingerprint &&
+                        IsRecoverableIncompleteJob(j));
+
+                    if (existingForChannel is not null)
                     {
-                        if (!options.Consent.AllowDuplicateChargeRetry)
+                        jobs.Add(existingForChannel);
+
+                        // Case 1: Known remote transcription ID that hasn't been deleted -> resume polling/fetching (ZERO POSTs!)
+                        if (!string.IsNullOrWhiteSpace(existingForChannel.RemoteTranscriptionId) && !existingForChannel.TranscriptionDeleted)
                         {
-                            return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.AmbiguousRemoteState,
-                                AppText.Get("Soniox.AmbiguousRequiresDecision"), jobs, streams,
-                                jobs.Count(j => j.CleanupState == RemoteCleanupState.Pending), true);
+                            var resumed = await ResumeAndFinalizeTrackAsync(existingForChannel, track, options, apiKey, reportProgress, ct).ConfigureAwait(false);
+                            if (!resumed.Succeeded)
+                                return new SonioxAsyncRunResult(false, resumed.ErrorKind, resumed.ErrorMessage, jobs, streams,
+                                    CountPendingCleanups(jobs), resumed.RequiresReconciliation);
+                            streams.Add(resumed.Stream!);
+                            continue;
+                        }
+
+                        // Case 2: Ambiguous upload or ambiguous/pending create -> NEVER blindly re-POST unless user explicitly authorized duplicate charge!
+                        if (existingForChannel.State is RemoteJobState.UploadPending or RemoteJobState.AmbiguousUpload
+                            or RemoteJobState.CreatePending or RemoteJobState.AmbiguousCreate)
+                        {
+                            if (!options.Consent.AllowDuplicateChargeRetry)
+                            {
+                                return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.AmbiguousRemoteState,
+                                    AppText.Get("Soniox.AmbiguousRequiresDecision"), jobs, streams,
+                                    CountPendingCleanups(jobs), true);
+                            }
+
+                            // User explicitly approved duplicate-charge retry: if file was already uploaded, reuse RemoteFileId without re-uploading!
+                            if (!string.IsNullOrWhiteSpace(existingForChannel.RemoteFileId) && !existingForChannel.FileDeleted)
+                            {
+                                var retriedCreate = await CreateAndFinishFromUploadedFileAsync(existingForChannel, track, options, apiKey, reportProgress, ct).ConfigureAwait(false);
+                                if (!retriedCreate.Succeeded)
+                                    return new SonioxAsyncRunResult(false, retriedCreate.ErrorKind, retriedCreate.ErrorMessage, jobs, streams,
+                                        CountPendingCleanups(jobs), retriedCreate.RequiresReconciliation);
+                                streams.Add(retriedCreate.Stream!);
+                                continue;
+                            }
+                        }
+
+                        // Case 3: File is definitely uploaded on server, but transcription creation never started (Uploaded or CancelledLocally pre-create) -> reuse RemoteFileId (ZERO POST /files!)
+                        if (!string.IsNullOrWhiteSpace(existingForChannel.RemoteFileId) && !existingForChannel.FileDeleted)
+                        {
+                            var fromUploaded = await CreateAndFinishFromUploadedFileAsync(existingForChannel, track, options, apiKey, reportProgress, ct).ConfigureAwait(false);
+                            if (!fromUploaded.Succeeded)
+                                return new SonioxAsyncRunResult(false, fromUploaded.ErrorKind, fromUploaded.ErrorMessage, jobs, streams,
+                                    CountPendingCleanups(jobs), fromUploaded.RequiresReconciliation);
+                            streams.Add(fromUploaded.Stream!);
+                            continue;
                         }
                     }
-                    else if (!string.IsNullOrWhiteSpace(existingForChannel.RemoteTranscriptionId))
+
+                    var job = new RemoteJobRecord
                     {
-                        // Safe reconciliation: resume polling known transcription ID without duplicate POST!
-                        var resumed = await ResumeAndFinalizeTrackAsync(existingForChannel, track, options, apiKey, reportProgress, ct).ConfigureAwait(false);
-                        if (!resumed.Succeeded)
-                            return new SonioxAsyncRunResult(false, resumed.ErrorKind, resumed.ErrorMessage, jobs, streams,
-                                jobs.Count(j => j.CleanupState == RemoteCleanupState.Pending), resumed.RequiresReconciliation);
-                        streams.Add(resumed.Stream!);
-                        continue;
-                    }
-                    else if (existingForChannel.State == RemoteJobState.UploadPending)
+                        Id = Guid.NewGuid().ToString("N"),
+                        MeetingId = meeting.Id,
+                        RunId = runId,
+                        Channel = track.Channel,
+                        Provider = "soniox_async",
+                        State = RemoteJobState.Preflight,
+                        CleanupState = RemoteCleanupState.None,
+                        ClientReferenceId = $"run-{runId[..Math.Min(8, runId.Length)]}-{track.Channel.ToString().ToLowerInvariant()}",
+                        ConsentFingerprint = expectedFingerprint,
+                        ModelVersion = model,
+                        LanguageHintsJson = JsonSerializer.Serialize(options.Consent.LanguageHints),
+                        AudioDurationMs = track.DurationMs
+                    };
+                    jobs.Add(job);
+
+                    var verifiedStream = openedStreams[track.Channel];
+                    var trackResult = await RunTrackStateMachineAsync(job, track, verifiedStream, options, apiKey, reportProgress, ct).ConfigureAwait(false);
+                    if (!trackResult.Succeeded)
                     {
-                        return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.AmbiguousRemoteState,
-                            AppText.Get("Soniox.AmbiguousRequiresDecision"), jobs, streams, 0, true);
+                        return new SonioxAsyncRunResult(
+                            false,
+                            trackResult.ErrorKind,
+                            trackResult.ErrorMessage,
+                            jobs,
+                            streams,
+                            CountPendingCleanups(jobs),
+                            trackResult.RequiresReconciliation);
                     }
+
+                    streams.Add(trackResult.Stream!);
                 }
-
-                var job = new RemoteJobRecord
+                finally
                 {
-                    Id = Guid.NewGuid().ToString("N"),
-                    MeetingId = meeting.Id,
-                    RunId = runId,
-                    Channel = track.Channel,
-                    Provider = "soniox_async",
-                    State = RemoteJobState.Preflight,
-                    CleanupState = RemoteCleanupState.None,
-                    ClientReferenceId = $"run-{runId[..Math.Min(8, runId.Length)]}-{track.Channel.ToString().ToLowerInvariant()}",
-                    ConsentFingerprint = expectedFingerprint,
-                    ModelVersion = model,
-                    LanguageHintsJson = JsonSerializer.Serialize(options.Consent.LanguageHints),
-                    AudioDurationMs = track.DurationMs
-                };
-                jobs.Add(job);
-
-                var trackResult = await RunTrackStateMachineAsync(job, track, options, apiKey, reportProgress, ct).ConfigureAwait(false);
-                if (!trackResult.Succeeded)
-                {
-                    return new SonioxAsyncRunResult(
-                        false,
-                        trackResult.ErrorKind,
-                        trackResult.ErrorMessage,
-                        jobs,
-                        streams,
-                        jobs.Count(j => j.CleanupState is RemoteCleanupState.Pending or RemoteCleanupState.Failed),
-                        trackResult.RequiresReconciliation);
+                    _inFlightKeys.TryRemove(lockKey, out _);
                 }
+            }
 
-                streams.Add(trackResult.Stream!);
-            }
-            finally
-            {
-                _inFlightKeys.TryRemove(lockKey, out _);
-            }
+            return new SonioxAsyncRunResult(true, SonioxAsyncErrorKind.None, null, jobs, streams, CountPendingCleanups(jobs), false);
+        }
+        finally
+        {
+            foreach (var fs in openedStreams.Values)
+                await fs.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static bool IsRecoverableIncompleteJob(RemoteJobRecord j)
+    {
+        if (j.State == RemoteJobState.TranscriptSaved)
+            return false;
+
+        if (j.State is RemoteJobState.UploadPending or RemoteJobState.AmbiguousUpload
+            or RemoteJobState.CreatePending or RemoteJobState.AmbiguousCreate
+            or RemoteJobState.Queued or RemoteJobState.Processing or RemoteJobState.Completed)
+            return true;
+
+        if (j.State is RemoteJobState.Uploaded or RemoteJobState.CancelledLocally)
+        {
+            return (!string.IsNullOrWhiteSpace(j.RemoteTranscriptionId) && !j.TranscriptionDeleted)
+                || (!string.IsNullOrWhiteSpace(j.RemoteFileId) && !j.FileDeleted);
         }
 
-        int pendingCleanups = jobs.Count(j => j.CleanupState is RemoteCleanupState.Pending or RemoteCleanupState.Failed or RemoteCleanupState.SkippedOffline);
-        return new SonioxAsyncRunResult(true, SonioxAsyncErrorKind.None, null, jobs, streams, pendingCleanups, false);
+        // Even if a transient/timeout poll error marked State == Failed, if a known RemoteTranscriptionId
+        // exists and was NOT deleted on terminal remote failure, resume polling it rather than re-billing!
+        if (j.State == RemoteJobState.Failed &&
+            !string.IsNullOrWhiteSpace(j.RemoteTranscriptionId) &&
+            !j.TranscriptionDeleted &&
+            !string.Equals(j.LastErrorCode, nameof(SonioxAsyncErrorKind.RemoteJobError), StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return false;
     }
+
+    private static int CountPendingCleanups(IEnumerable<RemoteJobRecord> jobs) =>
+        jobs.Count(j => j.CleanupState is RemoteCleanupState.Pending or RemoteCleanupState.Failed or RemoteCleanupState.SkippedOffline);
 
     public async Task<SonioxAsyncRunResult> ResumePendingJobAsync(
         string remoteJobId,
@@ -218,11 +295,65 @@ public sealed class SonioxAsyncCoordinator
                 AppText.Get("Soniox.OfflineBlocked"), Array.Empty<RemoteJobRecord>(), Array.Empty<ChannelTokenStream>(), 0, false);
         }
 
+        if (meeting is null || options?.Consent is null || !string.Equals(options.Consent.MeetingId, meeting.Id, StringComparison.Ordinal))
+        {
+            return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.MissingConsent,
+                AppText.Get("Soniox.ConsentRequired"), Array.Empty<RemoteJobRecord>(), Array.Empty<ChannelTokenStream>(), 0, false);
+        }
+
         var job = await _repository.GetRemoteJobAsync(remoteJobId, ct).ConfigureAwait(false);
         if (job is null)
         {
             return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.InvalidPayload,
                 "Remote job not found.", Array.Empty<RemoteJobRecord>(), Array.Empty<ChannelTokenStream>(), 0, false);
+        }
+
+        // Strict cross-meeting, channel, consent-fingerprint, and live audio-digest verification!
+        if (!string.Equals(job.MeetingId, meeting.Id, StringComparison.Ordinal) ||
+            job.Channel != track.Channel ||
+            !string.Equals(job.ConsentFingerprint, options.Consent.ConsentFingerprint, StringComparison.Ordinal))
+        {
+            return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.ConsentMismatch,
+                AppText.Get("Soniox.ConsentChanged"), new[] { job }, Array.Empty<ChannelTokenStream>(), CountPendingCleanups(new[] { job }), false);
+        }
+
+        if (string.IsNullOrWhiteSpace(track.LocalAudioPath) || !File.Exists(track.LocalAudioPath))
+        {
+            return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.InvalidAudio,
+                AppText.Format("Message044", AppText.Channel(track.Channel)), new[] { job }, Array.Empty<ChannelTokenStream>(), CountPendingCleanups(new[] { job }), false);
+        }
+
+        string liveSha256;
+        await using (var fs = new FileStream(track.LocalAudioPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            bufferSize: 64 * 1024, useAsync: true))
+        {
+            liveSha256 = Convert.ToHexString(await SHA256.HashDataAsync(fs, ct).ConfigureAwait(false)).ToLowerInvariant();
+        }
+        if (!string.Equals(liveSha256, track.AudioSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.ConsentMismatch,
+                AppText.Get("Soniox.ConsentChanged"), new[] { job }, Array.Empty<ChannelTokenStream>(), CountPendingCleanups(new[] { job }), false);
+        }
+
+        // Verify full meeting track fingerprint when meeting tracks metadata is available.
+        var meetingTracks = string.IsNullOrWhiteSpace(meeting.AudioTracksJson)
+            ? new List<RecordedTrackMetadata>()
+            : (JsonSerializer.Deserialize<List<RecordedTrackMetadata>>(meeting.AudioTracksJson) ?? new List<RecordedTrackMetadata>());
+        var allInputs = meetingTracks.Count > 0
+            ? SonioxConsentBuilder.BuildAudioInputs(meetingTracks, meeting.DurationMs)
+            : new[] { track with { AudioSha256 = liveSha256 } };
+        if (allInputs.All(i => i.Channel != track.Channel))
+        {
+            return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.InvalidAudio,
+                AppText.Format("Message044", AppText.Channel(track.Channel)), new[] { job }, Array.Empty<ChannelTokenStream>(), CountPendingCleanups(new[] { job }), false);
+        }
+        var model = string.IsNullOrWhiteSpace(options.Consent.Model) ? job.ModelVersion : options.Consent.Model;
+        var expectedFp = SonioxConsentBuilder.ComputeConsentFingerprint(
+            meeting.Id, allInputs, model, options.Consent.LanguageHints, options.Consent.ContextTerms);
+        if (!string.Equals(expectedFp, job.ConsentFingerprint, StringComparison.Ordinal))
+        {
+            return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.ConsentMismatch,
+                AppText.Get("Soniox.ConsentChanged"), new[] { job }, Array.Empty<ChannelTokenStream>(), CountPendingCleanups(new[] { job }), false);
         }
 
         var apiKey = _secretStore.LoadSonioxAsyncApiKey();
@@ -232,36 +363,66 @@ public sealed class SonioxAsyncCoordinator
                 AppText.Get("Soniox.MissingKey"), new[] { job }, Array.Empty<ChannelTokenStream>(), 0, false);
         }
 
-        if (job.State is RemoteJobState.AmbiguousUpload or RemoteJobState.AmbiguousCreate)
+        var lockKey = $"{meeting.Id}:{track.Channel}";
+        if (!_inFlightKeys.TryAdd(lockKey, 0))
         {
             return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.AmbiguousRemoteState,
-                AppText.Get("Soniox.AmbiguousRequiresDecision"), new[] { job }, Array.Empty<ChannelTokenStream>(), 0, true);
+                AppText.Get("Soniox.AlreadyInFlight"), new[] { job }, Array.Empty<ChannelTokenStream>(), CountPendingCleanups(new[] { job }), true);
         }
 
-        if (string.IsNullOrWhiteSpace(job.RemoteTranscriptionId))
+        try
         {
-            // Uploaded file exists but transcription was never created: resume from Create without re-uploading.
-            if (job.State == RemoteJobState.Uploaded && !string.IsNullOrWhiteSpace(job.RemoteFileId))
+            if (job.State is RemoteJobState.UploadPending or RemoteJobState.AmbiguousUpload
+                or RemoteJobState.CreatePending or RemoteJobState.AmbiguousCreate)
             {
-                var created = await CreateAndFinishFromUploadedFileAsync(job, track, options, apiKey, reportProgress, ct).ConfigureAwait(false);
-                return new SonioxAsyncRunResult(created.Succeeded, created.ErrorKind, created.ErrorMessage,
-                    new[] { job }, created.Stream is not null ? new[] { created.Stream } : Array.Empty<ChannelTokenStream>(),
-                    job.CleanupState == RemoteCleanupState.Pending ? 1 : 0, created.RequiresReconciliation);
+                if (!options.Consent.AllowDuplicateChargeRetry)
+                {
+                    return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.AmbiguousRemoteState,
+                        AppText.Get("Soniox.AmbiguousRequiresDecision"), new[] { job }, Array.Empty<ChannelTokenStream>(), CountPendingCleanups(new[] { job }), true);
+                }
+
+                if (!string.IsNullOrWhiteSpace(job.RemoteFileId) && !job.FileDeleted)
+                {
+                    var retried = await CreateAndFinishFromUploadedFileAsync(job, track with { AudioSha256 = liveSha256 }, options, apiKey, reportProgress, ct).ConfigureAwait(false);
+                    return new SonioxAsyncRunResult(retried.Succeeded, retried.ErrorKind, retried.ErrorMessage,
+                        new[] { job }, retried.Stream is not null ? new[] { retried.Stream } : Array.Empty<ChannelTokenStream>(),
+                        CountPendingCleanups(new[] { job }), retried.RequiresReconciliation);
+                }
+
+                return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.AmbiguousRemoteState,
+                    AppText.Get("Soniox.AmbiguousRequiresDecision"), new[] { job }, Array.Empty<ChannelTokenStream>(), CountPendingCleanups(new[] { job }), true);
             }
 
-            return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.AmbiguousRemoteState,
-                AppText.Get("Soniox.AmbiguousRequiresDecision"), new[] { job }, Array.Empty<ChannelTokenStream>(), 0, true);
-        }
+            if (string.IsNullOrWhiteSpace(job.RemoteTranscriptionId))
+            {
+                // Uploaded file exists (Uploaded or CancelledLocally pre-create): resume from Create without re-uploading.
+                if (job.State is RemoteJobState.Uploaded or RemoteJobState.CancelledLocally &&
+                    !string.IsNullOrWhiteSpace(job.RemoteFileId) && !job.FileDeleted)
+                {
+                    var created = await CreateAndFinishFromUploadedFileAsync(job, track with { AudioSha256 = liveSha256 }, options, apiKey, reportProgress, ct).ConfigureAwait(false);
+                    return new SonioxAsyncRunResult(created.Succeeded, created.ErrorKind, created.ErrorMessage,
+                        new[] { job }, created.Stream is not null ? new[] { created.Stream } : Array.Empty<ChannelTokenStream>(),
+                        CountPendingCleanups(new[] { job }), created.RequiresReconciliation);
+                }
 
-        var res = await ResumeAndFinalizeTrackAsync(job, track, options, apiKey, reportProgress, ct).ConfigureAwait(false);
-        return new SonioxAsyncRunResult(
-            res.Succeeded,
-            res.ErrorKind,
-            res.ErrorMessage,
-            new[] { job },
-            res.Stream is not null ? new[] { res.Stream } : Array.Empty<ChannelTokenStream>(),
-            job.CleanupState == RemoteCleanupState.Pending ? 1 : 0,
-            res.RequiresReconciliation);
+                return new SonioxAsyncRunResult(false, SonioxAsyncErrorKind.AmbiguousRemoteState,
+                    AppText.Get("Soniox.AmbiguousRequiresDecision"), new[] { job }, Array.Empty<ChannelTokenStream>(), CountPendingCleanups(new[] { job }), true);
+            }
+
+            var res = await ResumeAndFinalizeTrackAsync(job, track with { AudioSha256 = liveSha256 }, options, apiKey, reportProgress, ct).ConfigureAwait(false);
+            return new SonioxAsyncRunResult(
+                res.Succeeded,
+                res.ErrorKind,
+                res.ErrorMessage,
+                new[] { job },
+                res.Stream is not null ? new[] { res.Stream } : Array.Empty<ChannelTokenStream>(),
+                CountPendingCleanups(new[] { job }),
+                res.RequiresReconciliation);
+        }
+        finally
+        {
+            _inFlightKeys.TryRemove(lockKey, out _);
+        }
     }
 
     /// <summary>
@@ -310,6 +471,7 @@ public sealed class SonioxAsyncCoordinator
     private async Task<TrackExecutionResult> RunTrackStateMachineAsync(
         RemoteJobRecord job,
         SonioxAudioTrackInput track,
+        Stream verifiedAudioStream,
         SonioxAsyncRunOptions options,
         string apiKey,
         Action<JobProgressStage, string>? reportProgress,
@@ -322,7 +484,8 @@ public sealed class SonioxAsyncCoordinator
 
         try
         {
-            var fileId = await _client.UploadFileAsync(track.LocalAudioPath, apiKey, ct).ConfigureAwait(false);
+            var fileId = await _client.UploadStreamAsync(
+                verifiedAudioStream, Path.GetExtension(track.LocalAudioPath), apiKey, ct).ConfigureAwait(false);
             job.RemoteFileId = fileId;
             job.State = RemoteJobState.Uploaded;
             await _repository.UpsertRemoteJobAsync(job, CancellationToken.None).ConfigureAwait(false);
@@ -606,14 +769,51 @@ public sealed class SonioxAsyncCoordinator
     private async Task<SonioxCleanupOutcome> PerformTwoStepCleanupAsync(
         RemoteJobRecord job, string apiKey, CancellationToken ct)
     {
-        // Guard: NEVER delete source file while remote transcription is still active/non-terminal.
-        if (!string.IsNullOrWhiteSpace(job.RemoteTranscriptionId) &&
-            job.State is RemoteJobState.Queued or RemoteJobState.Processing or RemoteJobState.CreatePending)
+        // Guard 1: NEVER delete source file while remote job creation/upload outcome is ambiguous or pending!
+        // A server-side transcription may have been created using RemoteFileId even if the response was lost.
+        if (job.State is RemoteJobState.UploadPending or RemoteJobState.CreatePending
+            or RemoteJobState.AmbiguousUpload or RemoteJobState.AmbiguousCreate)
         {
             job.CleanupState = RemoteCleanupState.Pending;
             await _repository.UpsertRemoteJobAsync(job, CancellationToken.None).ConfigureAwait(false);
             return new SonioxCleanupOutcome(job.TranscriptionDeleted, job.FileDeleted, RemoteCleanupState.Pending,
-                "ActiveRemoteJob", AppText.Get("Soniox.CleanupDeferredActive"));
+                "AmbiguousRemoteJob", AppText.Get("Soniox.CleanupDeferredActive"));
+        }
+
+        // Guard 2: NEVER delete source file while remote transcription is still active/non-terminal (including local cancel during polling).
+        if (!string.IsNullOrWhiteSpace(job.RemoteTranscriptionId) &&
+            !job.TranscriptionDeleted &&
+            job.State is RemoteJobState.Queued or RemoteJobState.Processing or RemoteJobState.CancelledLocally)
+        {
+            // Probe remote status first if locally cancelled; only allow cleanup once remote job is terminal!
+            if (job.State == RemoteJobState.CancelledLocally)
+            {
+                try
+                {
+                    var remoteStatus = await _client.GetTranscriptionStatusAsync(job.RemoteTranscriptionId, apiKey, ct).ConfigureAwait(false);
+                    if (remoteStatus.Status is not ("completed" or "error" or "failed"))
+                    {
+                        job.CleanupState = RemoteCleanupState.Pending;
+                        await _repository.UpsertRemoteJobAsync(job, CancellationToken.None).ConfigureAwait(false);
+                        return new SonioxCleanupOutcome(job.TranscriptionDeleted, job.FileDeleted, RemoteCleanupState.Pending,
+                            "ActiveRemoteJob", AppText.Get("Soniox.CleanupDeferredActive"));
+                    }
+                }
+                catch (SonioxAsyncException ex)
+                {
+                    job.CleanupState = RemoteCleanupState.Pending;
+                    await _repository.UpsertRemoteJobAsync(job, CancellationToken.None).ConfigureAwait(false);
+                    return new SonioxCleanupOutcome(job.TranscriptionDeleted, job.FileDeleted, RemoteCleanupState.Pending,
+                        ex.ErrorKind.ToString(), AppText.Get("Soniox.CleanupDeferredActive"));
+                }
+            }
+            else
+            {
+                job.CleanupState = RemoteCleanupState.Pending;
+                await _repository.UpsertRemoteJobAsync(job, CancellationToken.None).ConfigureAwait(false);
+                return new SonioxCleanupOutcome(job.TranscriptionDeleted, job.FileDeleted, RemoteCleanupState.Pending,
+                    "ActiveRemoteJob", AppText.Get("Soniox.CleanupDeferredActive"));
+            }
         }
 
         // Step 1: Delete remote transcription first.

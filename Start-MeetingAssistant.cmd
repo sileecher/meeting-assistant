@@ -11,4 +11,4 @@ if errorlevel 1 (
     echo Derleme basarisiz. .NET 10 SDK ve yukaridaki hata bilgilerini kontrol edin.
     exit /b 1
 )
-start "" "%~dp0src\MeetingAssistant.Wpf\bin\Release\net10.0-windows\MeetingAssistant.Wpf.exe"
+start "" "%~dp0src\MeetingAssistant.Wpf\bin\Release\net10.0-windows\MeetingAssistant.exe"

@@ -50,6 +50,22 @@ public static class StructuredReportValidator
         @"\?\s*(?:yes|yeah|yep|no|nope|correct|right|sure|exactly|already|it\s+is|we\s+do|they\s+do|evet|hayır|doğru|kesinlikle|zaten|destekliyor|çalışıyor|var|yok)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
+    private static readonly Regex DirectNextTurnAnswerStartRegex = new(
+        @"^\s*(?:yes|yeah|yep|well\b|no\b|nope|sure|right|correct|exactly|actually|because|it's|it\s+is|i\s+might\s+be\s+able|i\s+talked\s+to|i've\s+heard|evet|hayır|doğru|kesinlikle|aslında|çünkü|zaten|tabii)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex ContentWordRegex = new(
+        @"\b[\p{L}]{4,}\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly HashSet<string> QuestionStopWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "what", "whats", "when", "where", "which", "whose", "whom", "does", "have", "that", "this",
+        "with", "from", "about", "there", "their", "they", "were", "been", "would", "could", "should",
+        "going", "anyone", "idea", "much", "like", "think", "know", "nasıl", "neden", "niçin", "hangi",
+        "bunun", "şunun", "onun", "için", "olan", "oldu", "olur", "var", "miydi", "mıydı"
+    };
+
     public static StructuredReportValidation Validate(
         string json,
         JsonObject schema,
@@ -69,7 +85,11 @@ public static class StructuredReportValidator
             var report = JsonSerializer.Deserialize<BilingualMeetingReport>(json)!;
             var prepared = precomputedView ?? TranscriptPreparation.Prepare(request);
             var excluded = prepared.ExcludedSegmentIds.ToHashSet();
-            var segments = request.ActiveSegments.Where(s => !excluded.Contains(s.Id)).ToDictionary(s => s.Id);
+            var orderedSegments = request.ActiveSegments
+                .Where(s => !excluded.Contains(s.Id))
+                .OrderBy(s => s.StartMs).ThenBy(s => s.SeqNo).ThenBy(s => s.Id)
+                .ToList();
+            var segments = orderedSegments.ToDictionary(s => s.Id);
             var speakers = request.ActiveSpeakers.ToDictionary(s => s.Id, StringComparer.Ordinal);
 
             report.TranscriptRunId = prepared.TranscriptRunId;
@@ -81,6 +101,10 @@ public static class StructuredReportValidator
             report.ExecutiveSummaryEvidence = ValidateEvidenceList(
                 report.ExecutiveSummaryEvidence, "$.executive_summary_evidence", segments, prepared, issues, requireSubstantive: true);
 
+            // Apply bilingual & source semantic checks to top-level rationale and executive summary as well!
+            CheckBilingualAndSourceSemantics(report.MeetingTypeRationale, report.MeetingTypeEvidence, "$.meeting_type_rationale", issues, null);
+            CheckBilingualAndSourceSemantics(report.ExecutiveSummary, report.ExecutiveSummaryEvidence, "$.executive_summary", issues, null);
+
             // Validate topics[].evidence
             for (int tIdx = 0; tIdx < report.Topics.Count; tIdx++)
             {
@@ -89,8 +113,8 @@ public static class StructuredReportValidator
                 topic.Evidence = ValidateEvidenceList(
                     topic.Evidence, tPath + ".evidence", segments, prepared, issues, requireSubstantive: true);
 
-                // Check bilingual consistency on topic title & summary
-                CheckBilingualAndSourceSemantics(topic.Title, topic.Evidence, tPath + ".title", issues, null);
+                // Check bilingual consistency on topic title (heading noun phrase) & bilingual+source semantics on summary
+                CheckBilingualAndSourceSemantics(topic.Title, topic.Evidence, tPath + ".title", issues, null, checkSourcePolarity: false);
                 CheckBilingualAndSourceSemantics(topic.Summary, topic.Evidence, tPath + ".summary", issues, null);
                 if (issues.Any(i => i.Path.StartsWith(tPath, StringComparison.Ordinal)))
                     topic.Unverified = true;
@@ -182,7 +206,7 @@ public static class StructuredReportValidator
                 else if (item is GroundedStatement statement)
                 {
                     bool isOpenQuestion = report.OpenQuestions.Contains(statement);
-                    if (isOpenQuestion && restored.Any(c => IsQuestionResolvedInSegment(segments[c.SegmentId].EffectiveText, c.Quote)))
+                    if (isOpenQuestion && restored.Any(c => IsQuestionResolvedInTranscript(orderedSegments, segments[c.SegmentId], c.Quote)))
                     {
                         issues.Add(new(path, "resolved_question_in_open_questions", false, restored[0].Quote));
                         itemNotices.Add(new(path, "resolved_question_in_open_questions", AppText.Get("Report.SemanticCheckRequired"), restored[0].Quote, IsBlocking: false));
@@ -302,23 +326,100 @@ public static class StructuredReportValidator
         return BareQuantityWithoutDateRegex.IsMatch(trimmed);
     }
 
-    internal static bool IsQuestionResolvedInSegment(string segmentText, string quote)
+    internal static bool IsQuestionResolvedInTranscript(
+        IReadOnlyList<TranscriptSegment> orderedSegments,
+        TranscriptSegment citedSegment,
+        string quote)
     {
-        if (InlineAnsweredQuestionRegex.IsMatch(segmentText))
+        if (IsQuestionResolvedInSegment(citedSegment.EffectiveText, quote))
             return true;
-        // Also check if segment has '?' followed by a non-question declarative sentence >= 2 words
-        int qIdx = segmentText.IndexOf('?');
-        if (qIdx >= 0 && qIdx + 2 < segmentText.Length)
+
+        // Also check immediately following turn(s) when a question at the end of a segment is answered in the next row.
+        int idx = -1;
+        for (int i = 0; i < orderedSegments.Count; i++)
         {
-            var after = segmentText[(qIdx + 1)..].Trim();
-            if (after.Length >= 3 && !after.Contains('?'))
+            if (orderedSegments[i].Id == citedSegment.Id)
             {
-                var words = after.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (words.Length >= 2)
-                    return true;
+                idx = i;
+                break;
             }
         }
+        if (idx < 0 || idx + 1 >= orderedSegments.Count)
+            return false;
+
+        var questionWords = ContentWordRegex.Matches(string.IsNullOrWhiteSpace(quote) ? citedSegment.EffectiveText : quote)
+            .Select(m => m.Value.ToLowerInvariant())
+            .Where(w => !QuestionStopWords.Contains(w))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var nextSeg = orderedSegments[idx + 1];
+        long gapMs = nextSeg.StartMs - citedSegment.EndMs;
+        if (gapMs <= 5_000 && !string.Equals(nextSeg.SpeakerId, citedSegment.SpeakerId, StringComparison.Ordinal))
+        {
+            var nextText = nextSeg.EffectiveText.Trim();
+            if (nextText.Length >= 3 && !nextText.EndsWith('?'))
+            {
+                if (DirectNextTurnAnswerStartRegex.IsMatch(nextText))
+                    return true;
+
+                if (questionWords.Count > 0 &&
+                    ContentWordRegex.Matches(nextText).Any(m => questionWords.Contains(m.Value)))
+                {
+                    return true;
+                }
+            }
+        }
+
         return false;
+    }
+
+    internal static bool IsQuestionResolvedInSegment(string segmentText, string quote)
+    {
+        if (string.IsNullOrWhiteSpace(segmentText))
+            return false;
+
+        // Locate the '?' belonging to the cited quote (rather than stopping at an earlier '?' in multi-question turns).
+        int qIdx = -1;
+        var trimmedQuote = quote?.Trim() ?? string.Empty;
+        if (trimmedQuote.Length > 0)
+        {
+            int quotePos = segmentText.IndexOf(trimmedQuote, StringComparison.OrdinalIgnoreCase);
+            if (quotePos >= 0)
+            {
+                int localQ = trimmedQuote.LastIndexOf('?');
+                if (localQ >= 0)
+                    qIdx = quotePos + localQ;
+                else
+                    qIdx = segmentText.IndexOf('?', quotePos + trimmedQuote.Length);
+            }
+        }
+        if (qIdx < 0)
+            qIdx = segmentText.LastIndexOf('?');
+
+        if (qIdx >= 0 && qIdx + 1 < segmentText.Length)
+        {
+            var after = segmentText[(qIdx + 1)..].Trim();
+            if (after.Length >= 2)
+            {
+                if (InlineAnsweredQuestionRegex.IsMatch("? " + after))
+                    return true;
+
+                // Check if any sentence after the cited '?' is a declarative non-question >= 2 words.
+                var clauses = Regex.Split(after, @"(?<=[.!?])\s+");
+                foreach (var rawClause in clauses)
+                {
+                    var clause = rawClause.Trim();
+                    if (clause.Length >= 3 && !clause.EndsWith('?'))
+                    {
+                        var words = clause.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        if (words.Length >= 2)
+                            return true;
+                    }
+                }
+            }
+        }
+
+        return InlineAnsweredQuestionRegex.IsMatch(segmentText);
     }
 
     private static void CheckBilingualAndSourceSemantics(
@@ -326,9 +427,10 @@ public static class StructuredReportValidator
         IReadOnlyList<EvidenceCitation> citations,
         string path,
         List<ReportValidationIssue> issues,
-        List<ReportReviewNotice>? itemNotices)
+        List<ReportReviewNotice>? itemNotices,
+        bool checkSourcePolarity = true)
     {
-        var semanticConflicts = ReportValidator.DetectSemanticConflicts(text, citations);
+        var semanticConflicts = ReportValidator.DetectSemanticConflicts(text, citations, checkSourcePolarity);
         foreach (var code in semanticConflicts)
         {
             var quote = citations.FirstOrDefault()?.Quote;

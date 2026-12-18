@@ -54,15 +54,27 @@ public sealed class SonioxAsyncClient
         if (!File.Exists(localAudioPath))
             throw new SonioxAsyncException(SonioxAsyncErrorKind.InvalidAudio, AppText.Get("Recording.InvalidAudio"));
 
-        var ext = Path.GetExtension(localAudioPath);
+        await using var fileStream = new FileStream(
+            localAudioPath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 64 * 1024, useAsync: true);
+        return await UploadStreamAsync(fileStream, Path.GetExtension(localAudioPath), apiKey, ct).ConfigureAwait(false);
+    }
+
+    public async Task<string> UploadStreamAsync(Stream audioStream, string? fileExtension, string apiKey, CancellationToken ct = default)
+    {
+        EnsureOnlineAndAuthorized(apiKey);
+        ArgumentNullException.ThrowIfNull(audioStream);
+
+        var ext = fileExtension;
         if (string.IsNullOrWhiteSpace(ext) || ext.Length > 10 || !ext.All(c => c == '.' || char.IsLetterOrDigit(c)))
             ext = ".m4a";
         // Randomized PII-free upload filename; never transmit local paths or user meeting titles.
         var anonymizedFileName = $"audio-{Guid.NewGuid():N}{ext.ToLowerInvariant()}";
 
-        await using var fileStream = File.OpenRead(localAudioPath);
+        if (audioStream.CanSeek)
+            audioStream.Position = 0;
+
         using var content = new MultipartFormDataContent();
-        using var streamContent = new StreamContent(fileStream);
+        using var streamContent = new StreamContent(audioStream, 64 * 1024);
         streamContent.Headers.ContentType = new MediaTypeHeaderValue(ResolveMimeType(ext));
         content.Add(streamContent, "file", anonymizedFileName);
 

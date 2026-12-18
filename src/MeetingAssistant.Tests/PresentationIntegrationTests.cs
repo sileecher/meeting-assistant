@@ -21,28 +21,13 @@ using Xunit;
 
 namespace MeetingAssistant.Tests;
 
+[Collection("WpfSta")]
 public class PresentationIntegrationTests
 {
     [Fact]
     public void StoredMeetingsDriveNavigationReportsSearchTasksAndSpeakerEditsWithoutCredentials()
     {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            var app = new OffscreenApplication();
-            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-            Dispatcher.CurrentDispatcher.BeginInvoke(new Action(async () =>
-            {
-                try { await VerifyAsync(); }
-                catch (Exception ex) { failure = ex; }
-                finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
-            }));
-            Dispatcher.Run();
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "Presentation verification timed out.");
-        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        SharedWpfSta.Run(VerifyAsync, TimeSpan.FromSeconds(60));
     }
 
     private static async Task VerifyAsync()
@@ -513,7 +498,7 @@ public class PresentationIntegrationTests
         public override void Write(string? message) { if (message is not null) Errors.Add(message); }
         public override void WriteLine(string? message) { if (message is not null) Errors.Add(message); }
     }
-    private sealed class OffscreenApplication : Application
+    internal sealed class OffscreenApplication : Application
     {
         public OffscreenApplication()
         {

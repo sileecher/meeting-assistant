@@ -105,7 +105,9 @@ public sealed class TranscriptSegment
     public string ReviewReasonsJson { get; set; } = "[]";
     public bool IsRedacted { get; set; }
 
-    public string EffectiveText => string.IsNullOrWhiteSpace(EditedText) ? Text : EditedText!;
+    public string EffectiveText => IsRedacted
+        ? (string.IsNullOrWhiteSpace(EditedText) || string.Equals(EditedText, Text, StringComparison.Ordinal) ? "[REDACTED]" : EditedText!)
+        : (string.IsNullOrWhiteSpace(EditedText) ? Text : EditedText!);
 
     public bool NeedsReview => !string.IsNullOrWhiteSpace(ReviewReasonsJson) && ReviewReasonsJson != "[]";
 

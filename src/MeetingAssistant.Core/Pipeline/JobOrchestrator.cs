@@ -38,7 +38,9 @@ public sealed record JobRequest(
     string TriggerAction = "user_action",
     JobSettingsSnapshot? SettingsSnapshot = null,
     SonioxAsyncRunOptions? SonioxOptions = null,
-    string? ResumeRemoteJobId = null);
+    string? ResumeRemoteJobId = null,
+    IReadOnlyDictionary<string, string>? PersonalMaskingMap = null,
+    string? ExpectedPreparedViewHash = null);
 
 public sealed class JobOrchestrator : IAsyncDisposable
 {
@@ -49,6 +51,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
     private readonly IAsyncSttProvider _asyncStt;
     private readonly ISpeakerDiarizer? _diarizer;
     private readonly SonioxAsyncCoordinator? _sonioxCoordinator;
+    private readonly LocalVoiceProfileService? _voiceProfileService;
     private readonly TranscriptPostProcessor _postProcessor;
     private readonly IReportProvider _reportProvider;
     private readonly ReportValidator _validator;
@@ -75,7 +78,8 @@ public sealed class JobOrchestrator : IAsyncDisposable
         ReportValidator validator,
         ILogger<JobOrchestrator> logger,
         ISpeakerDiarizer? diarizer = null,
-        SonioxAsyncCoordinator? sonioxCoordinator = null)
+        SonioxAsyncCoordinator? sonioxCoordinator = null,
+        LocalVoiceProfileService? voiceProfileService = null)
     {
         _settings = settings;
         _secrets = secrets;
@@ -84,6 +88,7 @@ public sealed class JobOrchestrator : IAsyncDisposable
         _asyncStt = asyncStt;
         _diarizer = diarizer;
         _sonioxCoordinator = sonioxCoordinator;
+        _voiceProfileService = voiceProfileService;
         _postProcessor = postProcessor;
         _reportProvider = reportProvider;
         _validator = validator;
@@ -381,10 +386,13 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 speakers, segments);
         }
 
+        await ApplyOptionalVoiceProfileSuggestionsAsync(tracks, speakers, segments, ct).ConfigureAwait(false);
+
+        await _repository.PromoteTranscriptRunAsync(
+            meeting.Id, request.RunId, speakers, segments, ct, sttProvider: _asyncStt.ProviderName).ConfigureAwait(false);
         meeting.SttProvider = _asyncStt.ProviderName;
         meeting.ActiveTranscriptRunId = request.RunId;
         meeting.TranscriptSource = TranscriptSourceMode.AsyncRefined;
-        await _repository.PromoteTranscriptRunAsync(meeting.Id, request.RunId, speakers, segments, ct).ConfigureAwait(false);
 
         meeting.Status = segments.All(segment => segment.IsFiller)
             ? MeetingStatus.NoSpeech : MeetingStatus.TranscriptReady;
@@ -510,7 +518,10 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 speakers, segments);
         }
 
-        await _repository.PromoteTranscriptRunAsync(meeting.Id, request.RunId, speakers, segments, ct).ConfigureAwait(false);
+        await ApplyOptionalVoiceProfileSuggestionsAsync(tracks, speakers, segments, ct).ConfigureAwait(false);
+
+        await _repository.PromoteTranscriptRunAsync(
+            meeting.Id, request.RunId, speakers, segments, ct, sttProvider: _asyncStt.ProviderName).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(diarizationWarning))
             await _repository.UpdateMeetingStatusAsync(meeting.Id, MeetingStatus.TranscriptReady, diarizationWarning, ct).ConfigureAwait(false);
 
@@ -566,7 +577,10 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 speakers, segments);
         }
 
-        await _repository.PromoteTranscriptRunAsync(meeting.Id, request.RunId, speakers, segments, ct).ConfigureAwait(false);
+        await ApplyOptionalVoiceProfileSuggestionsAsync(tracks, speakers, segments, ct).ConfigureAwait(false);
+
+        await _repository.PromoteTranscriptRunAsync(
+            meeting.Id, request.RunId, speakers, segments, ct, sttProvider: "soniox_async").ConfigureAwait(false);
         Notify(meeting.Id, MeetingStatus.TranscriptReady, AppText.Get("Message038"),
             request.RunId, request.OperationKind, JobProgressStage.ReadyForReview, 100);
     }
@@ -644,11 +658,14 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 speakers, segments);
         }
 
+        await ApplyOptionalVoiceProfileSuggestionsAsync(tracks, speakers, segments, ct).ConfigureAwait(false);
+
+        // Archive previous active run, update stt_provider, and activate new run in ONE atomic SQLite transaction!
+        await _repository.PromoteTranscriptRunAsync(
+            meeting.Id, request.RunId, speakers, segments, ct, sttProvider: "soniox_async").ConfigureAwait(false);
         meeting.SttProvider = "soniox_async";
         meeting.ActiveTranscriptRunId = request.RunId;
         meeting.TranscriptSource = TranscriptSourceMode.AsyncRefined;
-        await _repository.UpsertMeetingAsync(meeting, ct).ConfigureAwait(false);
-        await _repository.PromoteTranscriptRunAsync(meeting.Id, request.RunId, speakers, segments, ct).ConfigureAwait(false);
 
         meeting.Status = segments.All(s => s.IsFiller) ? MeetingStatus.NoSpeech : MeetingStatus.TranscriptReady;
         Notify(meeting.Id, meeting.Status,
@@ -662,17 +679,26 @@ public sealed class JobOrchestrator : IAsyncDisposable
         if (_sonioxCoordinator is null || string.IsNullOrWhiteSpace(request.ResumeRemoteJobId) || request.SonioxOptions is null)
             throw new InvalidOperationException(AppText.Get("Soniox.NotConfigured"));
 
-        var tracks = JsonSerializer.Deserialize<List<RecordedTrackMetadata>>(meeting.AudioTracksJson) ?? new();
         var remoteJob = await _repository.GetRemoteJobAsync(request.ResumeRemoteJobId, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("Remote job not found.");
 
+        if (!string.Equals(remoteJob.MeetingId, meeting.Id, StringComparison.Ordinal))
+            throw new InvalidOperationException(AppText.Get("Soniox.ConsentChanged"));
+
+        var tracks = JsonSerializer.Deserialize<List<RecordedTrackMetadata>>(meeting.AudioTracksJson) ?? new();
         var inputs = BuildSonioxAudioInputs(tracks, meeting.DurationMs);
-        var input = inputs.FirstOrDefault(i => i.Channel == remoteJob.Channel) ?? inputs.First();
+        var targetInput = inputs.FirstOrDefault(i => i.Channel == remoteJob.Channel)
+            ?? throw new FileNotFoundException(AppText.Format("Message044", AppText.Channel(remoteJob.Channel)));
+
+        var previousTranscript = meeting.TranscriptSource == TranscriptSourceMode.AsyncRefined
+            ? await _repository.GetTranscriptAsync(meeting.Id, ct).ConfigureAwait(false)
+            : null;
+        var previousRunId = meeting.ActiveTranscriptRunId;
 
         var res = await _sonioxCoordinator.ResumePendingJobAsync(
             remoteJob.Id,
             meeting,
-            input,
+            targetInput,
             request.SonioxOptions,
             (stage, msg) => Notify(meeting.Id, MeetingStatus.Transcribing, msg,
                 remoteJob.RunId, request.OperationKind, stage, null),
@@ -686,32 +712,74 @@ public sealed class JobOrchestrator : IAsyncDisposable
             return;
         }
 
-        var final = _postProcessor.Process(meeting.Id, res.Streams, runId: remoteJob.RunId);
-        await _repository.PromoteTranscriptRunAsync(meeting.Id, remoteJob.RunId, final.Speakers, final.Segments, ct).ConfigureAwait(false);
+        // Assemble ALL constituent channels of the meeting before promoting a transcript version.
+        var streamsByChannel = res.Streams.ToDictionary(s => s.Channel);
+        var allMeetingJobs = await _repository.GetRemoteJobsForMeetingAsync(meeting.Id, ct).ConfigureAwait(false);
+        foreach (var chInput in inputs)
+        {
+            if (streamsByChannel.ContainsKey(chInput.Channel))
+                continue;
+
+            var siblingJob = allMeetingJobs.FirstOrDefault(j =>
+                j.Id != remoteJob.Id &&
+                j.Channel == chInput.Channel &&
+                j.ConsentFingerprint == remoteJob.ConsentFingerprint &&
+                j.State != RemoteJobState.TranscriptSaved);
+
+            if (siblingJob is not null)
+            {
+                var sibRes = await _sonioxCoordinator.ResumePendingJobAsync(
+                    siblingJob.Id, meeting, chInput, request.SonioxOptions,
+                    (stage, msg) => Notify(meeting.Id, MeetingStatus.Transcribing, msg,
+                        remoteJob.RunId, request.OperationKind, stage, null), ct).ConfigureAwait(false);
+                if (!sibRes.Succeeded || sibRes.Streams.Count == 0)
+                {
+                    await SetStatusAsync(meeting, meeting.TranscriptSource == TranscriptSourceMode.AsyncRefined ? MeetingStatus.TranscriptReady : MeetingStatus.Recorded,
+                        sibRes.ErrorMessage ?? AppText.Get("Soniox.RemoteJobFailed"), CancellationToken.None, sibRes.ErrorMessage,
+                        remoteJob.RunId, request.OperationKind, JobProgressStage.Failed).ConfigureAwait(false);
+                    return;
+                }
+                streamsByChannel[chInput.Channel] = sibRes.Streams[0];
+                continue;
+            }
+
+            var cached = await _repository.GetLatestRawTrackTranscriptCacheAsync(meeting.Id, chInput.Channel, "soniox_async", ct).ConfigureAwait(false);
+            if (cached is null)
+            {
+                await SetStatusAsync(meeting, meeting.TranscriptSource == TranscriptSourceMode.AsyncRefined ? MeetingStatus.TranscriptReady : MeetingStatus.Recorded,
+                    AppText.Format("Message044", AppText.Channel(chInput.Channel)), CancellationToken.None,
+                    AppText.Format("Message044", AppText.Channel(chInput.Channel)),
+                    remoteJob.RunId, request.OperationKind, JobProgressStage.Failed).ConfigureAwait(false);
+                return;
+            }
+            var parsed = JsonSerializer.Deserialize<AsyncSttTranscriptResult>(cached.ResultJson);
+            if (parsed is null)
+                throw new InvalidDataException("Cached Soniox channel transcript could not be read.");
+            streamsByChannel[chInput.Channel] = new ChannelTokenStream(chInput.Channel, IsSingleLocalUser: false, parsed.Tokens);
+        }
+
+        var orderedStreams = inputs.Select(i => streamsByChannel[i.Channel]).ToList();
+        var final = _postProcessor.Process(meeting.Id, orderedStreams, runId: remoteJob.RunId);
+        var speakers = final.Speakers.ToList();
+        var segments = final.Segments.ToList();
+        if (previousTranscript is not null && previousTranscript.Segments.Count > 0)
+        {
+            TranscriptVersionService.ApplySelectiveCarryover(
+                previousRunId ?? "legacy", remoteJob.RunId,
+                previousTranscript.Speakers, previousTranscript.Segments,
+                speakers, segments);
+        }
+
+        await ApplyOptionalVoiceProfileSuggestionsAsync(tracks, speakers, segments, ct).ConfigureAwait(false);
+        await _repository.PromoteTranscriptRunAsync(
+            meeting.Id, remoteJob.RunId, speakers, segments, ct, sttProvider: "soniox_async").ConfigureAwait(false);
         Notify(meeting.Id, MeetingStatus.TranscriptReady, AppText.Get("Message038"),
             remoteJob.RunId, request.OperationKind, JobProgressStage.ReadyForReview, 100);
     }
 
     public static IReadOnlyList<SonioxAudioTrackInput> BuildSonioxAudioInputs(
-        IReadOnlyList<RecordedTrackMetadata> tracks, long meetingDurationMs)
-    {
-        // Send only the actual constituent tracks (never both mixed playback and source tracks).
-        var result = new List<SonioxAudioTrackInput>();
-        foreach (var track in tracks.OrderBy(t => t.Channel))
-        {
-            var path = !string.IsNullOrWhiteSpace(track.EncodedM4aPath) && File.Exists(track.EncodedM4aPath)
-                ? track.EncodedM4aPath!
-                : track.PcmPath;
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-                continue;
-            long durMs = track.SampleRate > 0 && track.TotalSamplesWritten > 0
-                ? track.TotalSamplesWritten * 1000L / track.SampleRate
-                : meetingDurationMs;
-            var hash = TranscriptVersionService.ComputeAudioSha256(path);
-            result.Add(new SonioxAudioTrackInput(track.Channel, path, durMs, hash));
-        }
-        return result;
-    }
+        IReadOnlyList<RecordedTrackMetadata> tracks, long meetingDurationMs) =>
+        SonioxConsentBuilder.BuildAudioInputs(tracks, meetingDurationMs);
 
     private async Task<List<RecordedTrackMetadata>> PrepareTracksAsync(
         MeetingRecord meeting, IReadOnlyList<RecordedTrackMetadata> tracks, JobRequest request, CancellationToken ct)
@@ -795,6 +863,22 @@ public sealed class JobOrchestrator : IAsyncDisposable
                 if (cachedRaw is not null)
                 {
                     rawResult = JsonSerializer.Deserialize<AsyncSttTranscriptResult>(cachedRaw.ResultJson);
+                    if (!string.Equals(cachedRaw.MeetingId, meeting.Id, StringComparison.Ordinal))
+                    {
+                        await _repository.SaveRawTrackTranscriptCacheAsync(new RawTrackTranscriptCacheEntry
+                        {
+                            CacheKey = cachedRaw.CacheKey,
+                            MeetingId = meeting.Id,
+                            Channel = track.Channel,
+                            AudioHash = cachedRaw.AudioHash,
+                            PrepVersion = cachedRaw.PrepVersion,
+                            Provider = cachedRaw.Provider,
+                            ModelVersion = cachedRaw.ModelVersion,
+                            Language = cachedRaw.Language,
+                            EffectiveOptionsJson = cachedRaw.EffectiveOptionsJson,
+                            ResultJson = cachedRaw.ResultJson
+                        }, ct).ConfigureAwait(false);
+                    }
                 }
                 else
                 {
@@ -907,10 +991,77 @@ public sealed class JobOrchestrator : IAsyncDisposable
         return (streams, diarizationWarning);
     }
 
+    private async Task ApplyOptionalVoiceProfileSuggestionsAsync(
+        IReadOnlyList<RecordedTrackMetadata> tracks,
+        IList<SpeakerRecord> speakers,
+        IReadOnlyList<TranscriptSegment> segments,
+        CancellationToken ct)
+    {
+        if (_voiceProfileService is not { IsEnabled: true, IsSupported: true } || speakers.Count == 0 || segments.Count == 0)
+            return;
+
+        try
+        {
+            var audioByChannel = new Dictionary<AudioChannelKind, float[]>();
+            foreach (var spk in speakers)
+            {
+                if (!string.IsNullOrWhiteSpace(spk.VerifiedDisplayName) || spk.IsUnknownSpeaker)
+                    continue;
+
+                var spkSegs = segments
+                    .Where(s => s.SpeakerId == spk.Id && !s.IsFiller && !s.IsRedacted && (s.EndMs - s.StartMs) >= VoiceProfileSampleValidator.MinSingleSegmentDurationMs)
+                    .OrderByDescending(s => s.EndMs - s.StartMs)
+                    .Take(5)
+                    .ToList();
+                if (spkSegs.Count == 0)
+                    continue;
+
+                if (!audioByChannel.TryGetValue(spk.SourceChannel, out var samples))
+                {
+                    var track = tracks.FirstOrDefault(t => t.Channel == spk.SourceChannel) ?? tracks.FirstOrDefault();
+                    var audioPath = track is null ? null : (File.Exists(track.PcmPath) ? track.PcmPath : track.EncodedM4aPath);
+                    if (string.IsNullOrWhiteSpace(audioPath) || !File.Exists(audioPath))
+                        continue;
+                    samples = AudioSliceReader.ReadMono16kFloatSamples(audioPath);
+                    audioByChannel[spk.SourceChannel] = samples;
+                }
+
+                var slices = new List<VoiceSampleSlice>();
+                foreach (var seg in spkSegs)
+                {
+                    var slice = AudioSliceReader.ExtractSlice(samples, seg.StartMs, seg.EndMs);
+                    if (slice.Length > 0)
+                        slices.Add(new VoiceSampleSlice(seg, slice));
+                }
+                if (slices.Count == 0)
+                    continue;
+
+                var outcome = await _voiceProfileService.SuggestMatchForSpeakerAsync(spk, slices, ct).ConfigureAwait(false);
+                if (outcome.Status == VoiceProfileMatchStatus.PossibleMatch &&
+                    !string.IsNullOrWhiteSpace(outcome.MatchedProfileId) &&
+                    !string.IsNullOrWhiteSpace(outcome.MatchedProfileName))
+                {
+                    spk.VoiceProfileId = outcome.MatchedProfileId;
+                    spk.SuggestedProfileName = outcome.MatchedProfileName;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Optional local voice profile suggestion skipped.");
+        }
+    }
+
     private async Task WriteReportAsync(MeetingRecord meeting, JobRequest request, CancellationToken ct)
     {
         var transcript = await _repository.GetTranscriptAsync(meeting.Id, ct).ConfigureAwait(false);
-        var requestObj = ReportGenerationRequest.FromTranscript(meeting, transcript.Speakers, transcript.Segments);
+        bool useShortIds = request.PersonalMaskingMap is { Count: > 0 };
+        var requestObj = ReportGenerationRequest.FromTranscript(
+            meeting,
+            transcript.Speakers,
+            transcript.Segments,
+            personalMaskingMap: request.PersonalMaskingMap,
+            useShortSpeakerIds: useShortIds);
         if (requestObj.ActiveSegments.Count == 0)
         {
             await SetStatusAsync(meeting, MeetingStatus.TranscriptReady,
@@ -920,9 +1071,15 @@ public sealed class JobOrchestrator : IAsyncDisposable
         }
 
         var fingerprint = _validator.ComputeInputFingerprint(requestObj);
-        var excludedIds = transcript.Segments.Where(s => s.IsExcludedFromReport).Select(s => s.Id).ToArray();
+        var excludedIds = transcript.Segments.Where(s => s.IsExcludedFromReport || s.IsRedacted).Select(s => s.Id).ToArray();
         var providerOptions = _settings.CreateAnalysisProviderOptions();
         var prepared = TranscriptPreparation.Prepare(requestObj);
+
+        if (!string.IsNullOrWhiteSpace(request.ExpectedPreparedViewHash) &&
+            !string.Equals(prepared.ViewHash, request.ExpectedPreparedViewHash, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(AppText.Get("Report.PreviewChangedError"));
+        }
         var reasoningEffort = string.IsNullOrWhiteSpace(_settings.OpenAiReasoningEffort) ? "none" : _settings.OpenAiReasoningEffort.Trim();
         var analysisConfig = new AnalysisConfiguration(
             _reportProvider.ModelName,
