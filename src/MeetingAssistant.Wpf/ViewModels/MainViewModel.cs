@@ -298,6 +298,14 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedMeetingChanged(MeetingRecord? value)
     {
+        if (_loadedMeetingId != value?.Id)
+        {
+            _allLoadedCaptions.Clear();
+            TranscriptRows = [];
+            Captions.Clear();
+            NameSuggestions.Clear();
+            ReportEvidence.Clear();
+        }
         SelectedMeetingTitleDraft = value?.Title ?? "";
         OnPropertyChanged(nameof(SelectedMeetingTitle));
         _playbackService.Stop();
@@ -426,6 +434,8 @@ public partial class MainViewModel : ObservableObject
             ++_detailLoadVersion;
             Captions.Clear();
             _allLoadedCaptions.Clear();
+            TranscriptRows = [];
+            NameSuggestions.Clear();
             ActiveSpeakers.Clear();
             FilteredSpeakers.Clear();
             ReportEvidence.Clear();
@@ -1588,6 +1598,8 @@ public partial class MainViewModel : ObservableObject
             if (meetingChanged)
             {
                 TranscriptSpeakerFilter = null;
+                TranscriptSearchQuery = "";
+                HideFillers = HideExcludedSpeech = ShowReviewNeededOnly = false;
                 IsReportPreviewVisible = false;
                 _approvedPreviewViewHash = null;
             }
@@ -1655,7 +1667,7 @@ public partial class MainViewModel : ObservableObject
                 return new CaptionDisplayItem(
                     segment.Id, segment.StartMs, segment.EndMs, ReportExporter.FormatTimestamp(segment.StartMs),
                     speaker?.DisplayName ?? AppText.Get("Message142"),
-                    segment.PrimaryLanguage, segment.EffectiveText, translations.GetValueOrDefault(segment.Id),
+                    segment.PrimaryLanguage, segment.EffectiveText, segment.IsRedacted ? null : translations.GetValueOrDefault(segment.Id),
                     segment.IsFiller, excluded,
                     reviewLabel,
                     segment.IsExcludedFromReport, CanChangeReportInclusion: !segment.IsFiller && speaker?.IsFiltered != true,
@@ -1670,6 +1682,7 @@ public partial class MainViewModel : ObservableObject
             WarningBanner = meeting.ErrorMessage is null ? null : AppText.TranslateMessage(meeting.ErrorMessage);
 
             ReportEvidence.Clear();
+            NameSuggestions.Clear();
             _loadedReportRecord = reportRec;
             _loadedReport = reportRec is null ? null : JsonSerializer.Deserialize<BilingualMeetingReport>(reportRec.ReportJson);
             if (_loadedReport is null || reportRec is null)
@@ -1705,6 +1718,8 @@ public partial class MainViewModel : ObservableObject
             }
             IsReportStale = staleByIdentity || !string.Equals(currentFp, reportRec.InputFingerprint, StringComparison.Ordinal);
             IsReportWithheldDueToRedaction = ReportExporter.ShouldWithholdStaleReportForPrivacy(_loadedReport, segments, IsReportStale);
+            if (!IsReportStale && !_loadedReport.WasMasked)
+                LoadNameSuggestions(_loadedReport);
             BuildReportSections();
 
             if (IsReportPreviewVisible)
@@ -1813,6 +1828,10 @@ public partial class MainViewModel : ObservableObject
             && (!ShowReviewNeededOnly || c.NeedsReview));
         if (TranscriptSpeakerFilter is { } speakerFilter)
             source = source.Where(c => c.SpeakerId == speakerFilter.SpeakerId);
+        // Search keeps the reading view intact. Captions remains the matching subset.
+        var context = source.ToArray();
+        if (!TranscriptRows.SequenceEqual(context)) TranscriptRows = context;
+        source = context;
         if (q.Length > 0)
         {
             source = source.Where(c =>

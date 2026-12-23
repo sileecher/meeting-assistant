@@ -263,6 +263,7 @@ public partial class MainViewModel
             return;
         }
         TranscriptSearchQuery = "";
+        TranscriptSpeakerFilter = null;
         HideFillers = false;
         HideExcludedSpeech = false;
         ShowReviewNeededOnly = false;

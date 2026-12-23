@@ -120,6 +120,7 @@ public sealed class AuditRegressionPortableTests
             ["consensus_points"] = new JsonArray(),
             ["disagreements"] = new JsonArray(),
             ["action_items"] = new JsonArray(),
+            ["speaker_name_suggestions"] = new JsonArray(),
             ["open_questions"] = new JsonArray()
         };
         var vNum = StructuredReportValidator.Validate(numMismatch.ToJsonString(), schema, req);
@@ -155,6 +156,7 @@ public sealed class AuditRegressionPortableTests
             ["consensus_points"] = new JsonArray(),
             ["disagreements"] = new JsonArray(),
             ["action_items"] = new JsonArray(),
+            ["speaker_name_suggestions"] = new JsonArray(),
             ["open_questions"] = new JsonArray(new JsonObject
             {
                 ["text"] = L("İşaretin kullanım amacı neydi?", "What was the checkmark used for?"),

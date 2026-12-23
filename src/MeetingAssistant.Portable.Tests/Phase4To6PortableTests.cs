@@ -93,6 +93,7 @@ public sealed class Phase4To6PortableTests
                 ["due_date_text"] = null,
                 ["evidence"] = new JsonArray(Cit(5, "I'll look for local support resources"))
             }),
+            ["speaker_name_suggestions"] = new JsonArray(),
             ["open_questions"] = new JsonArray()
         };
     }
@@ -288,6 +289,7 @@ public sealed class Phase4To6PortableTests
           "consensus_points": [],
           "disagreements": [],
           "action_items": [],
+          "speaker_name_suggestions": [],
           "open_questions": []
         }
         """;

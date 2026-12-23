@@ -75,6 +75,7 @@ public sealed class ReportValidator
             .OrderBy(s => s.StartMs).ThenBy(s => s.SeqNo).ThenBy(s => s.Id)
             .ToList();
         var segments = orderedSegments.ToDictionary(s => s.Id);
+        report.SpeakerNameSuggestions = SpeakerNameReview.Validate(report.SpeakerNameSuggestions, segments, prepared);
         var speakers = request.ActiveSpeakers.ToDictionary(s => s.Id);
         int invalidCitations = 0;
         int unverifiedItems = 0;

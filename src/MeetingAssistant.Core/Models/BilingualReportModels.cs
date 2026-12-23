@@ -92,8 +92,16 @@ public sealed class ReportActionItem : ReportEvidenceItem
     public string? DueDateIso { get; set; }
 }
 
+public sealed record SpeakerNameSuggestion(
+    [property: JsonPropertyName("segment_id")] long SegmentId,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("quote")] string Quote);
+
 public sealed class BilingualMeetingReport
 {
+    [JsonPropertyName("speaker_name_suggestions")]
+    public List<SpeakerNameSuggestion> SpeakerNameSuggestions { get; set; } = [];
+
     [JsonPropertyName("meeting_type")]
     public MeetingTypeKind MeetingType { get; set; } = MeetingTypeKind.Other;
 

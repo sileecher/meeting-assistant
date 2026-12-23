@@ -227,7 +227,9 @@ public sealed class ReportExporter
         bool allowStaleRedactedReport = false)
     {
         bool withholdReport = !allowStaleRedactedReport && ShouldWithholdStaleReportForPrivacy(report, segments, isReportStale);
-        var exportedReport = withholdReport ? null : report;
+        var exportedReport = withholdReport || report is null ? null : JsonSerializer.SerializeToNode(report)?.AsObject();
+        // Pending identity suggestions belong to the private review UI only.
+        exportedReport?.Remove("speaker_name_suggestions");
         var speakerMap = speakers.ToDictionary(s => s.Id);
         var orderedSegments = segments
             .Where(s => includeExcludedSegments || !s.IsExcludedFromReport)

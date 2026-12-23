@@ -30,6 +30,118 @@ public class PresentationIntegrationTests
         SharedWpfSta.Run(VerifyAsync, TimeSpan.FromSeconds(60));
     }
 
+    [Fact]
+    public void TranscriptReaderKeepsContextAndRequiresExplicitNameApproval()
+    {
+        SharedWpfSta.Run(async () =>
+        {
+            var settings = new AppSettings { DataDirectory = Path.Combine(Path.GetTempPath(), "reader-" + Guid.NewGuid().ToString("N")) };
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddMeetingAssistantCore(settings);
+            services.AddSingleton<ISecretStore>(new EmptySecrets());
+            services.AddSingleton<MainViewModel>();
+            await using var provider = services.BuildServiceProvider();
+            var repo = provider.GetRequiredService<IMeetingRepository>();
+            await repo.InitializeAsync();
+            var meeting = new MeetingRecord { Title = "Proje toplantısı", Status = MeetingStatus.Completed, TranscriptSource = TranscriptSourceMode.AsyncRefined };
+            await repo.UpsertMeetingAsync(meeting);
+            var speakers = new[] { "1. katılımcı", "2. katılımcı" }.Select((n, i) => new SpeakerRecord
+                { MeetingId = meeting.Id, DisplayName = n, RawLabel = (i + 1).ToString(), TotalDurationMs = 14000, SegmentCount = 3 }).ToArray();
+            string[] lines = ["Merhaba, ben Ece. Bugün demo tarihini netleştirelim.", "Can we move the sample review to Friday?",
+                "Yes, Friday, after lunch works for me.", "I’ll send the invitation for FRIDAY.", "Sunuma Ahmet’i de davet edelim.", "Tamam, davetiyeyi ben gönderirim."];
+            var rows = lines.Select((t, i) => new TranscriptSegment
+            {
+                MeetingId = meeting.Id, SpeakerId = speakers[i % 2].Id, SourceMode = TranscriptSourceMode.AsyncRefined,
+                Text = t, StartMs = i * 5000 + 1000, EndMs = i * 5000 + 5000, SeqNo = i + 1
+            }).ToArray();
+            await repo.ReplaceSpeakersAndSegmentsAsync(meeting.Id, TranscriptSourceMode.AsyncRefined, speakers, rows);
+            var stored = await repo.GetTranscriptAsync(meeting.Id);
+            var fingerprint = provider.GetRequiredService<MeetingAssistant.Core.Pipeline.ReportValidator>()
+                .ComputeInputFingerprint(ReportGenerationRequest.FromTranscript(meeting, stored.Speakers, stored.Segments));
+            var report = new BilingualMeetingReport
+            {
+                SpeakerNameSuggestions = [new(stored.Segments.First().Id, "Ece", "Merhaba, ben Ece.")]
+            };
+            var export = new MeetingAssistant.Core.Export.ReportExporter().BuildJson(meeting, report, stored.Speakers, stored.Segments);
+            Assert.DoesNotContain("speaker_name_suggestions", export);
+            Assert.Single(report.SpeakerNameSuggestions);
+            await repo.SaveReportAsync(new() { MeetingId = meeting.Id, Version = 1, InputFingerprint = fingerprint, ReportJson = JsonSerializer.Serialize(report) });
+            var vm = provider.GetRequiredService<MainViewModel>();
+            await vm.InitializeAsync();
+            await WaitForAsync(() => !vm.IsDetailLoading && vm.HasReport);
+            var window = new MainWindow(vm) { WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false };
+            var culture = AppText.Language;
+            try
+            {
+                LocalizationService.Instance.Apply("tr-TR");
+                vm.UseDarkTheme = true;
+                window.Show();
+                vm.CurrentPage = "Detail";
+                vm.DetailTabIndex = 0;
+                vm.TranscriptSearchQuery = "friday";
+                var reader = (TranscriptReader)window.FindName("TranscriptList");
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.Equal(3, reader.MatchCount);
+                Assert.Equal(6, reader.Document.Blocks.Count);
+                Assert.Equal(3, vm.Captions.Count);
+                Assert.Equal(1, reader.CurrentMatch);
+                reader.Move(-1);
+                Assert.Equal(3, reader.CurrentMatch);
+                reader.Move(1);
+                Assert.Equal(1, reader.CurrentMatch);
+                Assert.True(reader.IsSelectionEnabled);
+                var documentText = new System.Windows.Documents.TextRange(reader.Document.ContentStart, reader.Document.ContentEnd).Text;
+                Assert.Contains("1. katılımcı:", documentText);
+                Assert.All(lines, text => Assert.Contains(text, documentText));
+                Assert.True(reader.ActualHeight > 200);
+                Capture(window, "reader-dark");
+                var proposal = Assert.Single(vm.NameSuggestions);
+                Assert.Equal("1. katılımcı", vm.TranscriptRows[0].SpeakerName);
+                vm.TranscriptSpeakerFilter = vm.ActiveSpeakers.Single(s => s.DisplayName == "2. katılımcı");
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.Equal(2, reader.MatchCount);
+                Assert.Equal(3, reader.Document.Blocks.Count);
+                vm.TranscriptSpeakerFilter = null;
+                await vm.AcceptNameCommand.ExecuteAsync(proposal);
+                Assert.Empty(vm.NameSuggestions);
+                Assert.Equal(3, vm.TranscriptRows.Count(r => r.SpeakerName == "Ece"));
+                Assert.Equal(lines, vm.TranscriptRows.Select(r => r.OriginalText));
+                vm.TranscriptSearchQuery = "";
+                vm.UseDarkTheme = false;
+                LocalizationService.Instance.Apply("en-US");
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Capture(window, "reader-light");
+                Assert.Equal(0, reader.MatchCount);
+                vm.TranscriptSearchQuery = "nomatch";
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.Equal(0, reader.MatchCount);
+                Assert.Equal(6, reader.Document.Blocks.Count);
+                var editor = new TranscriptEditor(vm, vm.TranscriptRows.First()) { WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false };
+                try
+                {
+                    editor.Show();
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    Capture(editor, "reader-editor");
+                    ((ComboBox)editor.FindName("SelectedManualSpeaker")).SelectedIndex = 0;
+                    Assert.Equal("2. katılımcı", ((TextBox)editor.FindName("ManualSpeakerName")).Text);
+                }
+                finally { editor.Close(); }
+            }
+            finally
+            {
+                window.Close();
+                vm.UseDarkTheme = false;
+                LocalizationService.Instance.Apply(culture);
+                await provider.DisposeAsync();
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                if (Directory.Exists(settings.DataDirectory)) Directory.Delete(settings.DataDirectory, recursive: true);
+            }
+        }, TimeSpan.FromSeconds(40));
+    }
+
     private static async Task VerifyAsync()
     {
         var settings = new AppSettings { DataDirectory = Path.Combine(Path.GetTempPath(), "ma-ui-" + Guid.NewGuid().ToString("N")) };

@@ -1,0 +1,49 @@
+<Window x:Class="MeetingAssistant.Wpf.Views.TranscriptEditor"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Icon="/MeetingAssistant;component/Assets/Branding/app.ico" Title="{DynamicResource Transcript.Edit}" WindowStartupLocation="CenterOwner"
+        Width="590" MinWidth="440" SizeToContent="Height" MaxHeight="680" ShowInTaskbar="False"
+        FontSize="14" FontFamily="{StaticResource AppFont}" Foreground="{DynamicResource TextPrimary}"
+        Background="{DynamicResource BgPanel}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="22,18">
+            <TextBlock Text="{Binding SpeakerName}" Style="{StaticResource CardHeading}"/>
+            <TextBlock Text="{Binding TimestampText}" Style="{StaticResource SecondaryText}"/>
+            <TextBlock Text="{Binding OriginalText}" TextWrapping="Wrap" FontSize="16" Margin="0,6,0,4" MaxHeight="84" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Text="{Binding ReviewLabel}" Foreground="{DynamicResource AccentAmber}" Margin="0,0,0,12"/>
+            <TextBlock Text="{DynamicResource Transcript.Label}" FontWeight="SemiBold"/>
+            <DockPanel Margin="0,5,0,16">
+                <Button DockPanel.Dock="Right" Margin="8,0,0,0" Content="{DynamicResource Transcript.RenameAll}" AutomationProperties.AutomationId="RenameAll" Tag="Rename" Click="Choose"/>
+                <TextBox x:Name="DisplayName" Margin="0" MaxLength="120" AutomationProperties.Name="{DynamicResource Transcript.Label}"/>
+            </DockPanel>
+            <TextBlock Text="{DynamicResource Transcript.RowOnly}" FontWeight="SemiBold"/>
+            <TextBlock Text="{DynamicResource Transcript.RowHint}" Style="{StaticResource SecondaryText}"/>
+            <Grid Margin="0,6,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="SelectedManualSpeaker" Margin="0,0,6,0" DisplayMemberPath="DisplayName" SelectionChanged="SelectSpeaker" AutomationProperties.Name="{DynamicResource Transcript.RowOnly}"/>
+                <TextBox Grid.Column="1" x:Name="ManualSpeakerName" Margin="0,0,8,0" MaxLength="120" AutomationProperties.Name="{DynamicResource Local.SpeakerName}"/>
+                <Button Grid.Column="2" Margin="0" AutomationProperties.AutomationId="AssignSegmentSpeakerCommand" Content="{DynamicResource Transcript.Reassign}" Style="{StaticResource PrimaryButton}" Tag="Assign" Click="Choose"/>
+            </Grid>
+            <Expander Header="{DynamicResource Transcript.Line}" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,14">
+                <StackPanel Margin="0,8,0,0">
+                    <TextBlock Text="{DynamicResource Transcript.SplitHintLabel}"/>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Margin="8,4,0,12" AutomationProperties.AutomationId="SplitSegmentCommand" Content="{DynamicResource Transcript.Split}" Tag="Split" Click="Choose"/>
+                        <TextBox x:Name="SplitTargetWordText" AutomationProperties.Name="{DynamicResource Transcript.SplitHintLabel}"/>
+                    </DockPanel>
+                    <WrapPanel>
+                        <Button AutomationProperties.AutomationId="MergeWithNextSegmentCommand" Content="{DynamicResource Transcript.MergeNext}" Tag="Merge" Click="Choose"/>
+                        <Button AutomationProperties.AutomationId="ToggleSegment" Content="{Binding ReportActionLabel}" IsEnabled="{Binding CanChangeReportInclusion}" Tag="Include" Click="Choose"/>
+                        <Button AutomationProperties.AutomationId="ToggleSegmentRedactedCommand" Content="{Binding RedactActionLabel}" Tag="Mask" Click="Choose"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Expander>
+            <TextBlock x:Name="Validation" TextWrapping="Wrap" Foreground="{DynamicResource AccentRed}"/>
+            <Button HorizontalAlignment="Right" Content="{DynamicResource UiIptal}" IsCancel="True" Margin="0,6,0,0"/>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

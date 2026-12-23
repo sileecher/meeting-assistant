@@ -99,6 +99,7 @@ public sealed class Phase4To6IntegrationTests : IDisposable
                             evidence = new[] { new { segment_id = seg.Id, quote = "Raporu Cuma göndereceğim." } }
                         }
                     },
+                    speaker_name_suggestions = Array.Empty<object>(),
                     open_questions = Array.Empty<object>()
                 });
 

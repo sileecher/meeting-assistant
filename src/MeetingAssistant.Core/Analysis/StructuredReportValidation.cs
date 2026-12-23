@@ -90,6 +90,7 @@ public static class StructuredReportValidator
                 .OrderBy(s => s.StartMs).ThenBy(s => s.SeqNo).ThenBy(s => s.Id)
                 .ToList();
             var segments = orderedSegments.ToDictionary(s => s.Id);
+            report.SpeakerNameSuggestions = SpeakerNameReview.Validate(report.SpeakerNameSuggestions, segments, prepared);
             var speakers = request.ActiveSpeakers.ToDictionary(s => s.Id, StringComparer.Ordinal);
 
             report.TranscriptRunId = prepared.TranscriptRunId;

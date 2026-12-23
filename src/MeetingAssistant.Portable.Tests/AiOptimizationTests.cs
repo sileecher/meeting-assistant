@@ -31,13 +31,54 @@ public sealed class AiOptimizationTests(ITestOutputHelper output)
             ["executive_summary"] = Text("Report planning"),
             ["executive_summary_evidence"] = new JsonArray(new JsonObject { ["segment_id"] = 2, ["quote"] = "We need review before Friday." }),
             ["topics"] = new JsonArray(), ["decisions"] = new JsonArray(), ["consensus_points"] = new JsonArray(),
-            ["disagreements"] = new JsonArray(), ["open_questions"] = new JsonArray(),
+            ["disagreements"] = new JsonArray(), ["speaker_name_suggestions"] = new JsonArray(),
+            ["open_questions"] = new JsonArray(),
             ["action_items"] = new JsonArray(new JsonObject
             {
                 ["task"] = Text("Send report"), ["assignee_speaker_id"] = "s1", ["due_date_text"] = "Cuma",
                 ["evidence"] = new JsonArray(new JsonObject { ["segment_id"] = 1, ["quote"] = "Raporu Cuma göndereceğim." })
             })
         };
+    }
+
+    [Theory]
+    [InlineData("Merhaba, ben Ece.", "Ece", true)]
+    [InlineData("My name is Alice.", "Alice", true)]
+    [InlineData("Hello, I'm Anna.", "Anna", true)]
+    [InlineData("Benim adım Çağrı.", "Çağrı", true)]
+    [InlineData("Ece, sen ne düşünüyorsun?", "Ece", false)]
+    [InlineData("Ahmet bugün katılamadı.", "Ahmet", false)]
+    [InlineData("Merhaba, ben Ecem.", "Ece", false)]
+    [InlineData("My name is [MASKED].", "[MASKED]", false)]
+    [InlineData("My name is Alice.", "Bob", false)]
+    public void NamesNeedDirectSelfIntroduction(string quote, string name, bool valid)
+    {
+        var request = Request();
+        request.ActiveSegments.Single(x => x.Id == 3).Text = quote;
+        var json = ReportJson();
+        json["speaker_name_suggestions"] = new JsonArray(new JsonObject
+            { ["segment_id"] = 3, ["name"] = name, ["quote"] = quote });
+        var parsed = StructuredReportValidator.Validate(json.ToJsonString(), ReportPrompt.BuildSchema(), request);
+        Assert.True(parsed.IsStructurallyValid);
+        Assert.Equal(valid ? 1 : 0, parsed.Report!.SpeakerNameSuggestions.Count);
+    }
+
+    [Fact]
+    public void NameReviewRejectsExcludedMaskedConflictingAndInventedEvidence()
+    {
+        var request = Request();
+        var rows = request.ActiveSegments.ToDictionary(s => s.Id);
+        rows[1].Text = "Ben Ece.";
+        rows[2].Text = "Ben Mira.";
+        rows[2].IsExcludedFromReport = true;
+        rows[3].Text = "Ben Selin.";
+        var view = TranscriptPreparation.Prepare(request);
+        var first = new SpeakerNameSuggestion(1, "Ece", rows[1].Text);
+        Assert.Single(SpeakerNameReview.Validate([first], rows, view));
+        Assert.Empty(SpeakerNameReview.Validate([first], rows, view with { WasMasked = true }));
+        Assert.Empty(SpeakerNameReview.Validate([first, new(3, "Selin", rows[3].Text)], rows, view));
+        Assert.Empty(SpeakerNameReview.Validate([new(2, "Mira", rows[2].Text), first with { SegmentId = 77 },
+            new(1, "Deniz", "Ben Deniz.")], rows, view));
     }
 
     private static StructuredReportValidation Validate(JsonObject json) =>
